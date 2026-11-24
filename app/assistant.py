@@ -66,6 +66,22 @@ the whole command was in English) saying what was unclear. Everything else, incl
 can't do something, goes through a tool, never plain text."""
 
 
+def _by_name(entries: list[dict], key: str) -> dict[str, dict]:
+    """Each list or calendar by its name, made unique ("Inköp", "Inköp (2)").
+
+    Claude picks by name, never by id: it only sees the names, and an id like Keep's "1a2b3c…"
+    says nothing about which list it is, so it would have to guess (and did, by position).
+    """
+    named: dict[str, dict] = {}
+    for entry in entries:
+        name = " ".join(str(entry.get(key) or "").split()) or "?"
+        label, n = name, 2
+        while label in named:
+            label, n = f"{name} ({n})", n + 1
+        named[label] = entry
+    return named
+
+
 def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict[str, str]) -> list[dict]:
     tools = []
     if lists:
@@ -76,10 +92,10 @@ def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "list_id": {"type": "string", "enum": [lst["id"] for lst in lists]},
+                    "list": {"type": "string", "enum": list(_by_name(lists, "title"))},
                     "items": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["list_id", "items"],
+                "required": ["list", "items"],
                 "additionalProperties": False,
             },
         })
@@ -91,7 +107,7 @@ def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "calendar_id": {"type": "string", "enum": [c["id"] for c in calendars]},
+                    "calendar": {"type": "string", "enum": list(_by_name(calendars, "name"))},
                     "title": {"type": "string"},
                     "start_date": {"type": "string", "description": "YYYY-MM-DD"},
                     "end_date": {"type": ["string", "null"], "description": "YYYY-MM-DD, inclusive; null for one day"},
@@ -99,7 +115,7 @@ def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict
                     "end_time": {"type": ["string", "null"], "description": "HH:MM, 24h; null for one hour"},
                     "location": {"type": ["string", "null"]},
                 },
-                "required": ["calendar_id", "title", "start_date", "end_date", "start_time", "end_time", "location"],
+                "required": ["calendar", "title", "start_date", "end_date", "start_time", "end_time", "location"],
                 "additionalProperties": False,
             },
         })
@@ -191,14 +207,14 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
             people: dict[str, str]) -> dict:
     """Check one tool call and turn it into an action main.py can carry out."""
     if name == "add_list_items":
-        lst = next((x for x in lists if x["id"] == data["list_id"]), None)
+        lst = _by_name(lists, "title").get(data.get("list", ""))
         items = [" ".join(str(i).split())[:200] for i in data.get("items", [])]
         items = [i for i in items if i][:MAX_ITEMS]
         if lst is None or not items:
             raise ValueError("no list or items")
         return {"type": "list_items", "list_id": lst["id"], "list": lst["title"], "items": items}
     if name == "add_event":
-        cal = next((c for c in calendars if c["id"] == data["calendar_id"]), None)
+        cal = _by_name(calendars, "name").get(data.get("calendar", ""))
         title = " ".join(str(data.get("title", "")).split())[:200]
         if cal is None or not title:
             raise ValueError("no calendar or title")

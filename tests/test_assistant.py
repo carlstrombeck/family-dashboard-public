@@ -53,7 +53,7 @@ def fresh_demo():
 
 
 def test_voice_adds_list_items_and_undo_removes_them():
-    c, fake = app_with(tool("add_list_items", list_id="demo-shopping", items=["Kaffe", " Mjölk  "]))
+    c, fake = app_with(tool("add_list_items", list="Shopping", items=["Kaffe", " Mjölk  "]))
     assert c.get("/api/config").json()["assistant"]["name"] == "ASCA"
     result = c.post("/api/assistant", json={"text": "ASCA lägg till kaffe och mjölk i inköpslistan"}).json()
     assert result["done"][0]["items"] == ["Kaffe", "Mjölk"]
@@ -65,7 +65,7 @@ def test_voice_adds_list_items_and_undo_removes_them():
     assert sent["model"] == "claude-haiku-4-5"
     assert "Shopping" in sent["messages"][0]["content"] and "Milk" not in sent["messages"][0]["content"]
     list_tool = next(t for t in sent["tools"] if t["name"] == "add_list_items")
-    assert list_tool["input_schema"]["properties"]["list_id"]["enum"] == ["demo-shopping", "demo-todo"]
+    assert list_tool["input_schema"]["properties"]["list"]["enum"] == ["Shopping", "To-do"]
 
     assert result["undoable"] and "undo" not in result["done"][0]  # undo steps stay on the server
     assert c.post(f"/api/voice/log/{result['log_id']}/undo").json()["what"] == "Kaffe och Mjölk i Shopping"
@@ -76,9 +76,9 @@ def test_voice_adds_list_items_and_undo_removes_them():
 
 def test_voice_adds_all_day_and_timed_events():
     c, _ = app_with(
-        tool("add_event", calendar_id="family", title="Konferens", start_date="2026-11-03",
+        tool("add_event", calendar="Family", title="Konferens", start_date="2026-11-03",
              end_date="2026-11-04", start_time=None, end_time=None, location=None),
-        tool("add_event", calendar_id="kids", title="Tandläkare", start_date="2026-11-10",
+        tool("add_event", calendar="Kids", title="Tandläkare", start_date="2026-11-10",
              end_date=None, start_time="8.30", end_time=None, location="Health centre"),
     )
     result = c.post("/api/assistant", json={"text": "…"}).json()
@@ -103,7 +103,7 @@ def test_unclear_commands_get_a_reply_and_bad_tool_calls_are_dropped():
     c, _ = app_with(
         text("Vem betalade?"),
         tool("add_expense", description="El", amount_kr=-5, paid_by="alex", date="2026-09-26", category="other"),
-        tool("add_list_items", list_id="not-shown", items=["x"]),
+        tool("add_list_items", list="Not shown", items=["x"]),
     )
     result = c.post("/api/assistant", json={"text": "lägg till elräkningen 1 200"}).json()
     assert result["done"] == [] and result["reply"] == "Vem betalade?"
@@ -182,7 +182,7 @@ def test_a_dropped_connection_to_claude_is_retried_once(caplog):
 
     lists = [{"id": "shop", "title": "Inköp"}]
     now = datetime(2026, 10, 25, 8, 10, tzinfo=STOCKHOLM)
-    claude = Flaky(1, tool("add_list_items", list_id="shop", items=["Rostad lök"]))
+    claude = Flaky(1, tool("add_list_items", list="Inköp", items=["Rostad lök"]))
     plan = Assistant("key", client=claude).plan("lägg till rostad lök", lists, [], STOCKHOLM, now)
     assert plan.actions[0]["items"] == ["Rostad lök"] and len(claude.requests) == 1
     assert "retrying on a new connection: APITimeoutError" in caplog.text
@@ -213,7 +213,7 @@ def test_no_weather_tool_without_a_forecast(tmp_path):
 
 
 def test_saying_undo_takes_back_the_latest_command_without_asking_claude():
-    c, fake = app_with(tool("add_list_items", list_id="demo-shopping", items=["Kaffe"]))
+    c, fake = app_with(tool("add_list_items", list="Shopping", items=["Kaffe"]))
     c.post("/api/assistant", json={"text": "ASCA lägg till kaffe"})
     asked = len(fake.requests)
     undone = c.post("/api/assistant", json={"text": "ASCA, ångra!"}).json()
@@ -262,13 +262,13 @@ def test_default_calendar_comes_first_for_claude_and_the_add_sheet():
     sent = fake.requests[0]
     assert '"calendars": ["Kids", "Family", "Work"]' in sent["messages"][0]["content"]
     event_tool = next(t for t in sent["tools"] if t["name"] == "add_event")
-    assert event_tool["input_schema"]["properties"]["calendar_id"]["enum"][0] == "kids"
+    assert event_tool["input_schema"]["properties"]["calendar"]["enum"][0] == "Kids"
 
 
 def test_failed_commands_are_kept_in_the_voice_log(monkeypatch):
     from app.assistant import AssistantError
 
-    c, _ = app_with(tool("add_event", calendar_id="family", title="Möte", start_date="2026-11-03",
+    c, _ = app_with(tool("add_event", calendar="Family", title="Möte", start_date="2026-11-03",
                          end_date=None, start_time="10:00", end_time=None, location=None))
     monkeypatch.setattr(demo, "add_event", lambda *_: (_ for _ in ()).throw(RuntimeError("boom")))
     result = c.post("/api/assistant", json={"text": "lägg in möte"}).json()
@@ -285,3 +285,14 @@ def test_failed_commands_are_kept_in_the_voice_log(monkeypatch):
         ("lägg in middag", ["AI-tjänsten svarade inte. Försök igen."]),
         ("lägg in möte", ["Kunde inte lägga till händelsen i kalendern."]),
     ]
+
+
+def test_list_is_chosen_by_name_whatever_the_order():
+    """The bug: Claude saw names but answered with Keep's opaque ids, so it guessed by position."""
+    lists = [{"id": "1xQz9", "title": "ASCA Todo's"}, {"id": "7pLm2", "title": "ASCA Inköp"}]
+    now = datetime(2026, 11, 24, 17, 0, tzinfo=STOCKHOLM)
+    claude = FakeClaude(tool("add_list_items", list="ASCA Inköp", items=["Curry"]))
+    plan = Assistant("key", client=claude).plan("lägg till curry i inköpslistan", lists, [], STOCKHOLM, now)
+    assert plan.actions[0]["list_id"] == "7pLm2" and plan.actions[0]["list"] == "ASCA Inköp"
+    schema = claude.requests[0]["tools"][0]["input_schema"]["properties"]
+    assert schema["list"]["enum"] == ["ASCA Todo's", "ASCA Inköp"] and "list_id" not in schema

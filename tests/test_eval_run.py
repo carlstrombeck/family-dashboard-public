@@ -22,8 +22,8 @@ def test_every_case_is_well_formed():
 def test_runner_scores_each_repeat_and_marks_flaky_cases():
     context, cases = load(CASES)
     case = next(c for c in cases if c["id"] == "list-two-items")
-    good = tool("add_list_items", list_id="shopping", items=["Mjölk", "Bröd"])
-    bad = tool("add_list_items", list_id="todo", items=["Mjölk", "Bröd"])
+    good = tool("add_list_items", list="Inköpslista", items=["Mjölk", "Bröd"])
+    bad = tool("add_list_items", list="Att göra", items=["Mjölk", "Bröd"])
     replies = iter([good, bad, good])
 
     class Alternating(FakeClaude):
