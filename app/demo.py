@@ -203,6 +203,7 @@ def weather() -> dict:
 
 def accounts() -> dict:
     return {"items": [
-        {"name": "Split", "value": 1240.5, "unit": "SEK", "decimals": 2, "debtor": "Sam", "creditor": "Alex"},
+        {"name": "Split", "value": 1240.5, "unit": "SEK", "decimals": 2, "debtor": "Sam", "creditor": "Alex",
+         "toReview": 2, "reviewers": []},
         {"name": "EuroBonus", "value": 146553, "unit": "points", "detail": "Silver", "updated": date.today().isoformat()},
     ]}

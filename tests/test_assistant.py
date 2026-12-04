@@ -145,7 +145,7 @@ def test_split_balance_counts_every_entry_past_the_1000_row_cap(monkeypatch):
             return self.rows
 
     def fake_get(url, params=None, **_kwargs):
-        assert params["select"].endswith("ratio_ppm:first_ratio_ppm")  # the column comes back under one name
+        assert "ratio_ppm:first_ratio_ppm" in params["select"].split(",")  # the column comes back under one name
         offset = int(params["offset"])
         return Response(entries[offset:offset + min(int(params["limit"]), 1000)])
 
@@ -296,3 +296,17 @@ def test_list_is_chosen_by_name_whatever_the_order():
     assert plan.actions[0]["list_id"] == "7pLm2" and plan.actions[0]["list"] == "ASCA Inköp"
     schema = claude.requests[0]["tools"][0]["input_schema"]["properties"]
     assert schema["list"]["enum"] == ["ASCA Todo's", "ASCA Inköp"] and "list_id" not in schema
+
+
+def test_split_balance_counts_only_approved_and_waiting_entries_are_counted():
+    from app.store import split_waiting
+
+    rows = [
+        {"type": "expense", "amount": 10_000, "paid_by": "alex", "paid_to": None, "ratio_ppm": 500_000, "review": "approved"},
+        {"type": "expense", "amount": 90_000, "paid_by": "alex", "paid_to": None, "ratio_ppm": 500_000, "review": "pending", "reviewer": "sam"},
+        {"type": "expense", "amount": 50_000, "paid_by": "sam", "paid_to": None, "ratio_ppm": 500_000, "review": "private"},
+        {"type": "expense", "amount": 2_000, "paid_by": "sam", "paid_to": None, "ratio_ppm": 500_000, "review": "pending", "reviewer": None},
+        {"type": "expense", "amount": 4_000, "paid_by": "alex", "paid_to": None, "ratio_ppm": 500_000},  # before review existed
+    ]
+    assert split_balance(rows, ("alex", "sam")) == {"owes": "sam", "to": "alex", "amount": 7_000}
+    assert split_waiting(rows) == {"sam": 1, None: 1}

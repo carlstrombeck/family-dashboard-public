@@ -164,8 +164,8 @@ class SupabaseStore:
 
 
     def split_entries(self, ratio_column: str) -> list[dict]:
-        """Split's expenses and settle-ups: only the columns the balance needs, no descriptions.
-        The share column comes back as ratio_ppm, whatever it's called in Split's table.
+        """Split's expenses and settle-ups: only the columns the balance and the review count need,
+        no descriptions. The share column comes back as ratio_ppm, whatever it's called in Split's table.
 
         Supabase returns at most 1000 rows per request, so this reads page by page."""
         rows: list[dict] = []
@@ -173,7 +173,7 @@ class SupabaseStore:
             try:
                 resp = requests.get(
                     f"{self._rest}/{SPLIT_ENTRIES}",
-                    params={"select": f"type,amount,paid_by,paid_to,ratio_ppm:{ratio_column}", "order": "id.asc",
+                    params={"select": f"type,amount,paid_by,paid_to,ratio_ppm:{ratio_column},review,reviewer", "order": "id.asc",
                             "limit": 1000, "offset": len(rows)},
                     headers=self._headers,
                     timeout=10,
@@ -224,6 +224,8 @@ def split_balance(entries: list[dict], people: tuple[str, str]) -> dict:
     first, second = people
     balance = 0  # what the first person paid minus their share; positive means the second owes them
     for entry in entries:
+        if entry.get("review", "approved") != "approved":
+            continue  # waiting for approval, or kept private: Split doesn't count it either
         amount = int(entry["amount"])
         if entry["type"] == "settlement":
             share = amount if entry["paid_to"] == first else 0
@@ -235,6 +237,16 @@ def split_balance(entries: list[dict], people: tuple[str, str]) -> dict:
     if balance > 0:
         return {"owes": second, "to": first, "amount": balance}
     return {"owes": first, "to": second, "amount": -balance}
+
+
+def split_waiting(entries: list[dict]) -> dict:
+    """Entries waiting for someone to approve them in Split: how many, and for whom
+    ({"carl": 2, None: 1}; None means either of the two may decide)."""
+    waiting: dict = {}
+    for entry in entries:
+        if entry.get("review") == "pending":
+            waiting[entry.get("reviewer")] = waiting.get(entry.get("reviewer"), 0) + 1
+    return waiting
 
 
 def make_store(settings) -> Store:

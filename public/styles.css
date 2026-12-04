@@ -112,6 +112,44 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
 }
 .status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
 .header-links { display: flex; gap: 8px; }
+#apps-link { position: relative; }
+#apps-link.has-attention::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+}
+.attention {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.attention .bang {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  animation: pling 0.6s ease-out 2;
+}
+@keyframes pling { 50% { transform: scale(1.35); } }
 .setup-link {
   font-size: 14px;
   font-weight: 600;

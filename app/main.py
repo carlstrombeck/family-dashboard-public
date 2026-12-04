@@ -27,7 +27,7 @@ from .cache import TTLCache
 from .config import Settings, load_settings
 from .gkeep import MAX_SHARED_NOTES, ItemNotFound, KeepError, KeepLists
 from .google_auth import AuthError, GoogleAuth, NotConnected, is_revoked, parse_redirect_url
-from .store import Store, StoreError, make_store, split_balance
+from .store import Store, StoreError, make_store, split_balance, split_waiting
 
 log = logging.getLogger(__name__)
 
@@ -370,13 +370,20 @@ def create_app(
         people = tuple(pid for pid, _ in settings.split_people)
         if settings.supabase_configured and people:
             try:
-                split = cache.get_or_set(SPLIT_CACHE, 60, lambda: split_balance(store.split_entries(settings.split_ratio_column), people))
+                def read_split():
+                    entries = store.split_entries(settings.split_ratio_column)
+                    return {**split_balance(entries, people), "waiting": split_waiting(entries)}
+                split = cache.get_or_set(SPLIT_CACHE, 60, read_split)
             except StoreError:
                 log.warning("Split balance unavailable", exc_info=True)
         if split is not None:
             names = dict(settings.split_people)
+            waiting = split["waiting"]
             items.append({"name": "Split", "value": split["amount"] / 100, "unit": "SEK", "decimals": 2,
-                          "debtor": names.get(split["owes"]), "creditor": names.get(split["to"])})
+                          "debtor": names.get(split["owes"]), "creditor": names.get(split["to"]),
+                          # Entries to approve in Split, and whose turn it is (no names: either of them).
+                          "toReview": sum(waiting.values()),
+                          "reviewers": sorted(names.get(p, p) for p in waiting if p) if None not in waiting else []})
         if settings.eurobonus:
             found = None
             try:

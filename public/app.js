@@ -25,6 +25,7 @@ const STRINGS = {
     noSharedNotes: "No Keep notes are shared with the family yet.",
     accounts: "Points & balances", finances: "Family finances", points: "points", updatedOn: (d) => `updated ${d}`,
     owes: (debtor, creditor) => `${debtor} owes ${creditor}`, settled: "All square",
+    toReview: (n, who) => `${n} to approve in Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
     couldNotLoad: "Couldn't load", saveFailed: "Couldn't save. Try again.",
     addEvent: "Add event", newEvent: "New event", eventTitle: "What's happening?",
     eventPlace: "Where (optional)", cancel: "Cancel", add: "Add", undo: "Undo",
@@ -50,6 +51,7 @@ const STRINGS = {
     noSharedNotes: "Inga Keep-anteckningar är delade med familjen än.",
     accounts: "Poäng & saldon", finances: "Familjens ekonomi", points: "poäng", updatedOn: (d) => `uppdaterad ${d}`,
     owes: (debtor, creditor) => `${debtor} är skyldig ${creditor}`, settled: "Kvitt",
+    toReview: (n, who) => `${n} att godkänna i Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
     couldNotLoad: "Kunde inte ladda", saveFailed: "Kunde inte spara. Försök igen.",
     addEvent: "Lägg till händelse", newEvent: "Ny händelse", eventTitle: "Vad händer?",
     eventPlace: "Var (valfritt)", cancel: "Avbryt", add: "Lägg till", undo: "Ångra",
@@ -748,11 +750,22 @@ function renderAccounts() {
     return [item.detail, item.updated && t.updatedOn(fmt.shortDate.format(parseWhen(item.updated, true)))]
       .filter(Boolean).join(" · ");
   };
+  // Entries waiting in Split's review: a "!" here, and a dot on the ASCA button.
+  const attention = (item) => {
+    if (!item.toReview) return null;
+    const text = [h("span", { class: "bang", "aria-hidden": "true" }, "!"), t.toReview(item.toReview, item.reviewers || [])];
+    return state.config.financesUrl
+      ? h("a", { class: "attention", href: state.config.financesUrl, target: "_blank", rel: "noopener" }, text)
+      : h("div", { class: "attention" }, text);
+  };
+  const waiting = items.reduce((sum, item) => sum + (item.toReview || 0), 0);
+  $("apps-link").classList.toggle("has-attention", waiting > 0);
   $("accounts").replaceChildren(...items.map((item) => h("div", {},
     h("div", { class: "account" },
       h("span", { class: "name" }, item.name),
       h("span", { class: "value" }, amount(item))),
-    h("div", { class: "account-detail" }, detail(item)))));
+    h("div", { class: "account-detail" }, detail(item)),
+    attention(item))));
 }
 
 // ---------- lists ----------
