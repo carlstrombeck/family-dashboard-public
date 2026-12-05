@@ -310,3 +310,30 @@ def test_split_balance_counts_only_approved_and_waiting_entries_are_counted():
     ]
     assert split_balance(rows, ("alex", "sam")) == {"owes": "sam", "to": "alex", "amount": 7_000}
     assert split_waiting(rows) == {"sam": 1, None: 1}
+
+
+def test_kitchen_ipad_passes_decisions_to_split_in_the_chosen_name(monkeypatch):
+    sent = []
+
+    def fake_request(method, url, json=None, timeout=None, headers=None):
+        sent.append((method, url, json, headers["Authorization"]))
+        if url.endswith("/review"):
+            return SimpleNamespace(ok=True, status_code=200, json=lambda: {"entries": [{"id": 7, "reviewer": "sam"}]})
+        status = 403 if json["person"] == "alex" else 200
+        return SimpleNamespace(ok=status == 200, status_code=status, json=lambda: {"ok": True})
+
+    monkeypatch.setattr(main.requests, "request", fake_request)
+    settings = Settings(data_dir=Path(tempfile.mkdtemp()), split_people=tuple(PEOPLE.items()),
+                        finances_url="https://split.example.com/split", kitchen_secret="k1tchen")
+    c = TestClient(main.create_app(settings))
+    data = c.get("/api/split/review").json()
+    assert data["entries"][0]["id"] == 7 and data["people"] == PEOPLE
+    assert sent[0][1] == "https://split.example.com/api/kitchen/review" and sent[0][3] == "Bearer k1tchen"
+    assert c.post("/api/split/review/7", json={"action": "approve", "person": "sam"}).json() == {"ok": True}
+    assert sent[-1][2] == {"action": "approve", "person": "sam"}
+    turn = c.post("/api/split/review/7", json={"action": "approve", "person": "alex"})
+    assert turn.status_code == 403 and turn.json()["error"]["code"] == "not_your_turn"
+    assert c.post("/api/split/review/7", json={"action": "approve", "person": "eve"}).status_code == 400
+    # Not set up: nothing is sent.
+    off = TestClient(main.create_app(Settings(data_dir=Path(tempfile.mkdtemp()), split_people=tuple(PEOPLE.items()))))
+    assert off.get("/api/split/review").status_code == 404

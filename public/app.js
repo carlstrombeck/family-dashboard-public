@@ -26,6 +26,10 @@ const STRINGS = {
     accounts: "Points & balances", finances: "Family finances", points: "points", updatedOn: (d) => `updated ${d}`,
     owes: (debtor, creditor) => `${debtor} owes ${creditor}`, settled: "All square",
     toReview: (n, who) => `${n} to approve in Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
+    approveTitle: "Approve in Split", whoAreYou: "Who's deciding?", approve: "Approve", keepPrivate: "Private",
+    deleteEntry: "Delete", confirmDelete: (d) => `Delete “${d}” from Split?`, theirTurn: (n) => `${n}'s to decide`,
+    paidBy: (n) => `${n} paid`, transfer: (a, b) => `${a} → ${b}`, nothingWaiting: "Nothing waits for approval.",
+    decided: { approve: "Approved", private: "Kept private", delete: "Deleted" },
     couldNotLoad: "Couldn't load", saveFailed: "Couldn't save. Try again.",
     addEvent: "Add event", newEvent: "New event", eventTitle: "What's happening?",
     eventPlace: "Where (optional)", cancel: "Cancel", add: "Add", undo: "Undo",
@@ -52,6 +56,10 @@ const STRINGS = {
     accounts: "Poäng & saldon", finances: "Familjens ekonomi", points: "poäng", updatedOn: (d) => `uppdaterad ${d}`,
     owes: (debtor, creditor) => `${debtor} är skyldig ${creditor}`, settled: "Kvitt",
     toReview: (n, who) => `${n} att godkänna i Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
+    approveTitle: "Godkänn i Split", whoAreYou: "Vem bestämmer?", approve: "Godkänn", keepPrivate: "Privat",
+    deleteEntry: "Ta bort", confirmDelete: (d) => `Ta bort ”${d}” från Split?`, theirTurn: (n) => `${n} bestämmer`,
+    paidBy: (n) => `${n} betalade`, transfer: (a, b) => `${a} → ${b}`, nothingWaiting: "Inget väntar på godkännande.",
+    decided: { approve: "Godkänd", private: "Privat", delete: "Borttagen" },
     couldNotLoad: "Kunde inte ladda", saveFailed: "Kunde inte spara. Försök igen.",
     addEvent: "Lägg till händelse", newEvent: "Ny händelse", eventTitle: "Vad händer?",
     eventPlace: "Var (valfritt)", cancel: "Avbryt", add: "Lägg till", undo: "Ångra",
@@ -754,9 +762,7 @@ function renderAccounts() {
   const attention = (item) => {
     if (!item.toReview) return null;
     const text = [h("span", { class: "bang", "aria-hidden": "true" }, "!"), t.toReview(item.toReview, item.reviewers || [])];
-    return state.config.financesUrl
-      ? h("a", { class: "attention", href: state.config.financesUrl, target: "_blank", rel: "noopener" }, text)
-      : h("div", { class: "attention" }, text);
+    return h("button", { type: "button", class: "attention", onclick: openReview }, text);
   };
   const waiting = items.reduce((sum, item) => sum + (item.toReview || 0), 0);
   $("apps-link").classList.toggle("has-attention", waiting > 0);
@@ -766,6 +772,71 @@ function renderAccounts() {
       h("span", { class: "value" }, amount(item))),
     h("div", { class: "account-detail" }, detail(item)),
     attention(item))));
+}
+
+// ---------- approving Split entries ----------
+// The iPad is signed in as one person; whoever is in front of it picks who they are first.
+
+const review = { person: null, entries: [], people: {} };
+
+async function openReview() {
+  let data;
+  try {
+    data = await api("/api/split/review");
+  } catch (err) {
+    // Not set up for approving here: open Split itself.
+    if (state.config.financesUrl) window.open(state.config.financesUrl, "_blank", "noopener");
+    else toast(err.message || t.couldNotLoad);
+    return;
+  }
+  review.entries = data.entries;
+  review.people = data.people;
+  review.person = null; // ask every time, so nothing is approved in the wrong name
+  renderReview();
+}
+
+function renderReview() {
+  const kr = (ore) => formatKronor(ore);
+  const name = (id) => review.people[id] || id;
+  const who = h("div", { class: "chips review-who" },
+    h("span", {}, t.whoAreYou),
+    Object.entries(review.people).map(([id, label]) => h("button", {
+      type: "button", class: `chip${review.person === id ? " on" : ""}`,
+      onclick: () => { review.person = id; renderReview(); },
+    }, label)));
+  const rows = review.entries.map((e) => {
+    const mine = review.person && (!e.reviewer || e.reviewer === review.person);
+    const what = e.type === "settlement" ? t.transfer(name(e.paid_by), name(e.paid_to)) : t.paidBy(name(e.paid_by));
+    const date = fmt.shortDate.format(parseWhen(e.date, true));
+    return h("div", { class: "review-row" },
+      h("div", { class: "review-what" },
+        h("span", { class: "review-desc" }, e.description || "—"),
+        h("span", { class: "review-amount" }, kr(e.amount))),
+      h("div", { class: "review-detail" }, [what, date, e.reviewer && t.theirTurn(name(e.reviewer))].filter(Boolean).join(" · ")),
+      h("div", { class: "review-actions" },
+        [["approve", t.approve], ["private", t.keepPrivate], ["delete", t.deleteEntry]].map(([action, label]) =>
+          h("button", {
+            type: "button", class: action === "approve" ? "" : "secondary", disabled: !mine,
+            onclick: () => decideReview(e, action),
+          }, label))));
+  });
+  showSheet(t.approveTitle, who, ...(rows.length ? rows : [h("p", { class: "empty" }, t.nothingWaiting)]));
+}
+
+async function decideReview(entry, action) {
+  if (action === "delete" && !confirm(t.confirmDelete(entry.description || "—"))) return;
+  try {
+    await api(`/api/split/review/${entry.id}`, {
+      method: "POST", body: JSON.stringify({ action, person: review.person }),
+    });
+  } catch (err) {
+    toast(err.message || t.saveFailed);
+    return;
+  }
+  review.entries = review.entries.filter((e) => e.id !== entry.id);
+  toast(`${t.decided[action]} · ${review.people[review.person] || review.person}`);
+  renderReview();
+  loadAccounts();
 }
 
 // ---------- lists ----------

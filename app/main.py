@@ -10,7 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
@@ -343,6 +343,55 @@ def create_app(
         except gcal.NotDashboardEvent as exc:
             raise ApiError(403, "not_dashboard_event", str(exc)) from exc
         forget_events()
+        return {"ok": True}
+
+    # -- approving Split entries on the kitchen iPad ---------------------------------------------
+    #
+    # The iPad is signed in as one person, so whoever stands in front of it picks who they are, and
+    # Split records the decision in that name. Split checks it's that person's turn.
+
+    def split_kitchen(request: Request, method: str, path: str, body: dict | None = None) -> dict:
+        who = request.state.user[0].lower()
+        if not (settings.kitchen_secret and settings.finances_url):
+            raise ApiError(404, "kitchen_off", "Approving here isn't set up.")
+        if settings.apps_for and who not in settings.apps_for:
+            raise ApiError(403, "not_allowed", "Only Split's two people can approve entries.")
+        origin = "{0.scheme}://{0.netloc}".format(urlsplit(settings.finances_url))
+        try:
+            resp = requests.request(method, f"{origin}/api/kitchen/{path}", json=body, timeout=20,
+                                    headers={"Authorization": f"Bearer {settings.kitchen_secret}"})
+        except requests.RequestException as exc:
+            raise ApiError(502, "network", "Could not reach Split.") from exc
+        if resp.status_code == 403:
+            raise ApiError(403, "not_your_turn", "It's the other person's turn to decide this one.")
+        if resp.status_code == 404:
+            raise ApiError(404, "not_found", "That entry is no longer waiting.")
+        if not resp.ok:
+            raise ApiError(502, "split_error", f"Split answered {resp.status_code}.")
+        return resp.json()
+
+    @app.get("/api/split/review")
+    def split_review(request: Request):
+        names = dict(settings.split_people)
+        if settings.demo:
+            return {**demo.split_review(), "people": names or {"alex": "Alex", "sam": "Sam"}}
+        return {**split_kitchen(request, "GET", "review"), "people": names}
+
+    @app.post("/api/split/review/{entry_id}")
+    def split_decide(request: Request, entry_id: int, action: str = Body(..., embed=True), person: str = Body(..., embed=True)):
+        people = dict(settings.split_people) or ({"alex": "Alex", "sam": "Sam"} if settings.demo else {})
+        if action not in ("approve", "private", "delete") or person not in people:
+            raise ApiError(400, "invalid", "Unknown action or person.")
+        if settings.demo:
+            try:
+                demo.split_decide(entry_id, person)
+            except KeyError as exc:
+                raise ApiError(404, "not_found", "That entry is no longer waiting.") from exc
+            except PermissionError as exc:
+                raise ApiError(403, "not_your_turn", "It's the other person's turn to decide this one.") from exc
+            return {"ok": True}
+        split_kitchen(request, "POST", f"review/{entry_id}", {"action": action, "person": person})
+        cache.discard(lambda key: key == SPLIT_CACHE)
         return {"ok": True}
 
     @app.get("/api/weather")

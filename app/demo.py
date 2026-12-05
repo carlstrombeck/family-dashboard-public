@@ -201,9 +201,32 @@ def weather() -> dict:
     }
 
 
+_waiting = [
+    {"id": 1, "type": "expense", "date": "2026-12-03", "description": "ICA Maxi", "amount": 84_250,
+     "paid_by": "alex", "paid_to": None, "category": "food", "reviewer": None, "added_by": "alex"},
+    {"id": 2, "type": "settlement", "date": "2026-12-04", "description": "Swish", "amount": 50_000,
+     "paid_by": "sam", "paid_to": "alex", "category": None, "reviewer": "alex", "added_by": "sam"},
+]
+
+
+def split_review() -> dict:
+    with _lock:
+        return {"entries": [dict(e) for e in _waiting]}
+
+
+def split_decide(entry_id: int, person: str) -> None:
+    with _lock:
+        entry = next((e for e in _waiting if e["id"] == entry_id), None)
+        if entry is None:
+            raise KeyError(entry_id)
+        if entry["reviewer"] not in (None, person):
+            raise PermissionError(entry_id)
+        _waiting.remove(entry)
+
+
 def accounts() -> dict:
     return {"items": [
         {"name": "Split", "value": 1240.5, "unit": "SEK", "decimals": 2, "debtor": "Sam", "creditor": "Alex",
-         "toReview": 2, "reviewers": []},
+         "toReview": len(_waiting), "reviewers": []},
         {"name": "EuroBonus", "value": 146553, "unit": "points", "detail": "Silver", "updated": date.today().isoformat()},
     ]}

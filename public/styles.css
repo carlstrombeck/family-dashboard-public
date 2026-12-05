@@ -137,6 +137,20 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
   font-weight: 600;
   text-decoration: none;
 }
+button.attention { border: 0; font-family: inherit; cursor: pointer; }
+.review-who { margin-bottom: 8px; font-size: 16px; }
+.review-row { padding: 12px 0; border-top: 1px solid var(--line); }
+.review-what { display: flex; align-items: baseline; gap: 12px; font-size: 18px; }
+.review-desc { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.review-amount { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.review-detail { color: var(--muted); font-size: 14px; margin-top: 2px; }
+.review-actions { display: flex; gap: 8px; margin-top: 8px; }
+.review-actions button {
+  font-size: 16px; font-weight: 600; padding: 8px 14px; border: 0; border-radius: 10px;
+  background: var(--accent); color: #fff;
+}
+.review-actions button.secondary { background: var(--line); color: var(--text); }
+.review-actions button:disabled { opacity: 0.35; }
 .attention .bang {
   display: grid;
   place-items: center;
