@@ -62,9 +62,11 @@ class Settings:
     # A countdown in the right-hand column: an ISO date-time with offset and its text. Kept in settings,
     # not in the code, since it may be private family news.
     countdown_to: str = ""
-    countdown_from: str = ""
-    # Upcoming trips: flights to anywhere but here start one, a flight here ends it (default WEATHER_PLACE).
-    trips_home: str = ""  # optional start: shows days done and how far along it is
+    countdown_from: str = ""  # optional start: shows days done and how far along it is
+    # Upcoming trips: anywhere but home (default WEATHER_PLACE), read from the connected account's flights
+    # and from one calendar (default DEFAULT_CALENDAR) for trains and days away.
+    trips_home: str = ""
+    trips_calendar: str = ""
     countdown_label: str = ""
     apps_for: tuple[str, ...] = ()
 
@@ -167,5 +169,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         countdown_to=env.get("COUNTDOWN_TO", "").strip(),
         countdown_from=env.get("COUNTDOWN_FROM", "").strip(),
         trips_home=env.get("TRIPS_HOME", "").strip(),
+        trips_calendar=env.get("TRIPS_CALENDAR", "").strip(),
         countdown_label=env.get("COUNTDOWN_LABEL", "").strip(),
     )

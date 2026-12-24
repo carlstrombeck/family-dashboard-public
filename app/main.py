@@ -310,8 +310,14 @@ def create_app(
             return demo.trips()
         now = datetime.now().astimezone()
         home = settings.trips_home or settings.weather_place
-        flights = cache.get_or_set("flights", 1800, lambda: with_google(lambda s: trips.fetch_flights(s, now)))
-        return {"trips": trips.group_trips(flights, home, now)}
+
+        def load(session):
+            wanted = settings.trips_calendar or settings.default_calendar
+            chosen = gcal.choose_calendars(calendar_list(session), [wanted])[0] if wanted else []
+            return trips.fetch_events(session, chosen[0].id if chosen else None, now)
+
+        events = cache.get_or_set("trip_events", 1800, lambda: with_google(load))
+        return {"trips": trips.group_trips(events, home, now)}
 
     def forget_events() -> None:
         cache.discard(lambda key: isinstance(key, tuple) and key[0] == "events")

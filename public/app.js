@@ -779,6 +779,9 @@ const PLACES_SV = { Gothenburg: "Göteborg", Copenhagen: "Köpenhamn", Lisbon: "
   Nice: "Nice", Malaga: "Málaga", Seville: "Sevilla", Venice: "Venedig", Florence: "Florens", Milan: "Milano",
   Geneva: "Genève", Zurich: "Zürich", Helsinki: "Helsingfors", Reykjavik: "Reykjavik", "New York": "New York" };
 
+const TRIP_ICONS = { flight: "✈︎", train: "🚆", car: "🚗", away: "🧳" };
+const tripIcons = (modes) => (modes && modes.length ? modes : ["flight"]).map((m) => TRIP_ICONS[m] || "🧳").join("");
+
 async function loadTrips() {
   try {
     state.trips = (await api("/api/trips")).trips;
@@ -808,7 +811,7 @@ function renderTrips() {
     ].join(" · ");
     return h("div", { class: `trip${away ? " away" : ""}` },
       h("div", { class: "trip-top" },
-        h("span", { class: "trip-place" }, h("span", { "aria-hidden": "true" }, "✈︎ "), place(trip.destination)),
+        h("span", { class: "trip-place" }, h("span", { "aria-hidden": "true" }, `${tripIcons(trip.modes)} `), place(trip.destination)),
         h("span", { class: "trip-when" }, away ? t.tripNow : t.tripIn(days))),
       h("div", { class: "trip-detail" }, when, h("span", { class: "trip-flights" }, trip.flights.join(" · "))));
   }));
