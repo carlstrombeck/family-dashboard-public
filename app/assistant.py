@@ -89,7 +89,7 @@ def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict
         tools.append({
             "name": "set_day_plan",
             "description": "Note who drops off or picks up at preschool on a day, and who works from home, at the office or is off.",
-            "strict": True,
+            # Not strict: the API turns down a request with an enum that may be null in a strict tool. _action checks it.
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -396,7 +396,8 @@ class Assistant:
                 self._client = self._fresh_client()
                 response = self._client.messages.create(**request)
         except anthropic.APIStatusError as exc:
-            log.warning("Assistant request failed (%s, request %s)", exc.status_code, exc.request_id)
+            why = exc.body.get("error", {}).get("message", "") if isinstance(exc.body, dict) else ""
+            log.warning("Assistant request failed (%s, request %s): %s", exc.status_code, exc.request_id, str(why)[:300])
             raise AssistantError("AI-tjänsten svarade inte. Försök igen.") from exc
         except anthropic.APIConnectionError as exc:
             log.warning("Assistant request failed again: %s", _why(exc))
