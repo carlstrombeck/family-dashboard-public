@@ -13,6 +13,7 @@ const dark = matchMedia("(prefers-color-scheme: dark)");
 
 let canvas, ctx, width = 0, height = 0, ratio = 1;
 let particles = [], bursts = [], scene = null, running = false, lastFrame = 0, flash = 0;
+let ledges = [], ledgesAt = -1e9, settled = [];
 
 // ---------- what to show ----------
 
@@ -74,7 +75,8 @@ const area = () => (width * height) / (1180 * 820); // about 1 on the kitchen iP
 function spawn(kind, anywhere) {
   const p = { kind, x: rand(0, width), y: anywhere ? rand(0, height) : rand(-40, -10), rot: rand(0, Math.PI * 2),
               vr: rand(-0.02, 0.02), phase: rand(0, Math.PI * 2) };
-  if (kind === "snow") Object.assign(p, { size: rand(1.5, 4.2), vy: rand(0.4, 1.1), vx: rand(-0.3, 0.3) });
+  if (kind === "snow") Object.assign(p, { size: rand(1.5, 4.2), vy: rand(0.4, 1.1), vx: rand(-0.3, 0.3),
+                                          lands: Math.random() < LAND_SHARE });
   if (kind === "rain") Object.assign(p, { size: rand(10, 18), vy: rand(9, 14), vx: -1.2 });
   if (kind === "drizzle") Object.assign(p, { size: rand(5, 9), vy: rand(5, 7), vx: -0.6 });
   if (kind === "star") Object.assign(p, { y: rand(2, Math.min(130, height * 0.16)), size: rand(0.8, 2), vy: 0, vx: 0 }); // the sky above the tiles
@@ -161,12 +163,69 @@ function drawParticle(p, t) {
   }
 }
 
+// ---------- snow that settles on the tiles ----------
+// Some flakes stop on the top edge of a tile and stay there a while, building a thin rim of snow,
+// then melt away so it never covers anything.
+
+const LAND_SHARE = 0.55;     // how many flakes land rather than fall past
+const MELT_AFTER = 180_000;  // ms before a settled flake starts to melt
+const MELT_FOR = 40_000;
+const CORNER = 18;           // tiles have rounded corners: no snow on the curve
+
+function readLedges(t) {
+  if (t - ledgesAt < 2000) return;
+  ledgesAt = t;
+  const found = [];
+  for (const el of document.querySelectorAll(".panel")) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 60 || r.height < 20 || r.top < 30 || r.top > height) continue;
+    found.push({ x1: r.left + CORNER, x2: r.right - CORNER, y: Math.round(r.top) });
+  }
+  ledges = found;
+  // A tile moved or went away: its snow goes with it.
+  settled = settled.filter((f) => ledges.some((l) => l.y === f.ledge && f.x >= l.x1 && f.x <= l.x2));
+}
+
+function tryToLand(p, prevY, t) {
+  if (!p.lands) return false;
+  for (const l of ledges) {
+    if (p.x < l.x1 || p.x > l.x2 || prevY > l.y || p.y + p.size < l.y) continue;
+    const room = (l.x2 - l.x1) / 5; // at most one flake per 5 px of edge
+    if (settled.filter((f) => f.ledge === l.y).length >= room) return false;
+    // Rest on whatever snow is already there, so it piles up a little.
+    const under = settled.filter((f) => f.ledge === l.y && Math.abs(f.x - p.x) < p.size * 1.6);
+    const lift = Math.min(under.length, 3) * p.size * 0.55;
+    settled.push({ x: p.x, y: l.y - p.size * 0.45 - lift, size: p.size, ledge: l.y, born: t });
+    return true;
+  }
+  return false;
+}
+
+function drawSettled(t) {
+  if (!settled.length) return;
+  const light = !dark.matches;
+  settled = settled.filter((f) => t - f.born < MELT_AFTER + MELT_FOR);
+  ctx.save();
+  if (light) { ctx.shadowColor = "rgba(110, 130, 160, 0.55)"; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1; }
+  for (const f of settled) {
+    const age = t - f.born;
+    const a = age < MELT_AFTER ? 1 : 1 - (age - MELT_AFTER) / MELT_FOR;
+    ctx.beginPath();
+    ctx.ellipse(f.x, f.y, f.size * 1.35, f.size * 0.8, 0, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.95 * a})`;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function move(p, t) {
   if (p.kind === "star") return;
+  const prevY = p.y;
   const sway = p.kind === "snow" || p.kind === "emoji" || p.kind === "confetti" ? Math.sin(t / 1400 + p.phase) * 0.5 : 0;
   p.x += p.vx + sway;
   p.y += p.vy;
   p.rot += p.vr;
+  if (p.kind === "snow" && tryToLand(p, prevY, t)) { Object.assign(p, spawn(p.kind, false)); return; }
   if (p.y > height + 30 || p.x < -40 || p.x > width + 40) Object.assign(p, spawn(p.kind, false));
 }
 
@@ -241,6 +300,10 @@ function draw(t, moving) {
       flash -= 0.08;
     }
   }
+  if (scene.mix.some(([k]) => k === "snow")) {
+    readLedges(t);
+    drawSettled(t);
+  }
   for (const p of particles) {
     if (moving) move(p, t);
     drawParticle(p, t);
@@ -258,6 +321,8 @@ function resize() {
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  settled = [];
+  ledgesAt = -1e9;
   if (scene) fill();
 }
 
