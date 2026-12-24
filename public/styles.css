@@ -216,12 +216,26 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .voice button.active { background: var(--accent); color: #fff; }
 .voice .hands-free.active::before { content: "● "; animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.3; } }
+.voice-stack { position: fixed; top: 110px; left: 50%; transform: translateX(-50%); z-index: 21; width: min(640px, 90vw);
+  display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
+.voice-stack > * { pointer-events: auto; }
+.voice-jobs { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.voice-job { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-radius: 16px; background: var(--panel);
+  box-shadow: var(--shadow), 0 0 0 2px var(--accent); }
+.voice-job.done { box-shadow: var(--shadow), 0 0 0 2px var(--ok); }
+.job-icon { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700;
+  background: var(--line); }
+.voice-job.working .job-icon { background: none; border: 3px solid var(--line); border-top-color: var(--accent); animation: job-spin 0.8s linear infinite; }
+.voice-job.done .job-icon { background: var(--ok); color: #fff; }
+.voice-job.unclear .job-icon { background: var(--accent); color: #fff; }
+@keyframes job-spin { to { transform: rotate(360deg); } }
+.job-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.job-said { font-size: 14px; color: var(--muted); }
+.job-result { font-size: 18px; font-weight: 600; }
+.voice-job button { flex: none; border: 0; border-radius: 10px; padding: 10px 14px; background: var(--line); color: var(--text); font-weight: 600; }
+.voice .hands-free.needs-tap { background: var(--accent); color: #fff; }
 .voice-bubble {
-  position: fixed;
-  top: 110px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: min(640px, 90vw);
+  max-width: 100%;
   padding: 14px 22px;
   border-radius: 18px;
   background: var(--panel);
@@ -374,6 +388,49 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .trip.away .trip-when { color: #fff; background: var(--accent); }
 .trip-detail { font-size: 14px; color: var(--muted); margin-top: 2px; display: flex; flex-wrap: wrap; gap: 0 10px; }
 .trip-flights { margin-left: auto; font-variant-numeric: tabular-nums; }
+.tile-button { border: 0; border-radius: 999px; padding: 8px 14px; background: var(--bg); color: var(--text); font-size: 15px;
+  font-weight: 600; white-space: nowrap; }
+.tile-button:disabled { opacity: 0.55; }
+.panel.plan, .lists .panel.dinner, .panel.dinner { flex: none; }
+.panel.plan .tile-button { margin-left: auto; }
+.plan-date { font-size: 15px; font-weight: 500; color: var(--muted); }
+.plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 16px; }
+.plan-field { min-width: 0; }
+.plan-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.seg { display: flex; background: var(--bg); border-radius: 11px; padding: 3px; gap: 3px; }
+.seg button { flex: 1; min-width: 0; min-height: 38px; border: 1.5px solid transparent; border-radius: 9px; background: none; padding: 4px;
+  font-size: 15px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.seg button.on { background: var(--accent); color: #fff; }
+.seg button.usual { border: 1.5px dashed var(--accent); color: var(--accent); }
+/* Narrow column: the label beside its buttons, one row each. */
+.panel.plan { container-type: inline-size; }
+@container (max-width: 420px) {
+  .plan-fields { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .plan-field { display: flex; align-items: center; gap: 10px; }
+  .plan-field .plan-label { flex: none; width: 58px; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+  .plan-field .seg { flex: 1; min-width: 0; }
+  .seg button { min-height: 34px; font-size: 14px; }
+}
+/* Small screens: a list keeps room for a few items, and the column scrolls if it all doesn't fit. */
+#lists, #side { overflow-y: auto; scrollbar-width: none; }
+#more-lists:not(:empty), #lists > .panel.list { min-height: 190px; }
+.plan-free { font-size: 18px; font-weight: 600; }
+.plan-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; font-size: 15px; color: var(--muted); }
+.plan-first { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-day { padding: 14px 0; border-top: 1px solid var(--line); }
+.plan-day:first-child { border-top: 0; }
+.plan-day.free { opacity: 0.6; }
+.plan-day-name { font-size: 18px; font-weight: 650; margin-bottom: 8px; }
+.plan-day-name .plan-label { display: inline; font-weight: 500; }
+.dinner-when { margin-left: auto; font-size: 15px; font-weight: 600; color: var(--accent); }
+.dinner-title { display: block; width: 100%; border: 0; background: none; padding: 0; text-align: left; font-size: 23px; font-weight: 650; line-height: 1.25; }
+.dinner-minutes { font-size: 15px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.dinner-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.dinner-later button { display: flex; gap: 12px; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; padding: 8px 0; text-align: left; font-size: 16px; }
+.dinner-day { flex: none; width: 108px; color: var(--muted); }
+.recipe { font-size: 19px; line-height: 1.45; }
+.recipe h3 { margin: 16px 0 6px; font-size: 16px; color: var(--muted); }
+.recipe ul, .recipe ol { margin: 0; padding-left: 24px; }
 .panel.countdown { flex: none; padding: 14px 20px 16px; }
 .cd-label { font-size: 16px; font-weight: 650; color: var(--accent); margin-bottom: 6px; }
 .cd-time { display: flex; gap: 14px; align-items: baseline; }
@@ -890,6 +947,7 @@ body.amb-fog::after {
   .weather:not([hidden]) + .topbar-right { margin-left: auto; }
   .grid { display: flex; flex-direction: column; }
   .panel, .lists .panel { flex: none; overflow: visible; }
+  #lists, #side { overflow: visible; }
   .panel-body { overflow: visible; }
   .event { grid-template-columns: 64px minmax(0, 1fr); font-size: 17px; }
   .week { flex: none; height: 560px; }

@@ -42,6 +42,10 @@ def describe_sv(action: dict) -> str:
     if kind == "expense":
         kronor = f"{round(action.get('amount', 0) / 100):,}".replace(",", " ")
         return f"{action.get('description', 'utgiften')} på {kronor} kronor i Split"
+    if kind == "day_plan":
+        return " och ".join(action.get("lines", [])) or "ändringen i planen"
+    if kind == "dinner_change":
+        return f"{action.get('title', 'middagen')} som middag"
     return ""
 
 

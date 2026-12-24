@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import html
-import os
 import logging
+import os
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -26,6 +27,8 @@ from .voicelog import VoiceLog, describe_sv, is_undo, public
 from .auth import REFRESH_AFTER, SESSION_COOKIE, SESSION_DAYS, Members, make_session, read_session, session_key
 from .cache import TTLCache
 from .config import Settings, load_settings
+from .dayplan import DayPlan
+from .dinners import DinnerError, Dinners, suggest
 from .gkeep import MAX_SHARED_NOTES, ItemNotFound, KeepError, KeepLists
 from .google_auth import AuthError, GoogleAuth, NotConnected, is_revoked, parse_redirect_url
 from .store import Store, StoreError, make_store, split_balance, split_waiting
@@ -43,6 +46,8 @@ NEXT_COOKIE = "fd_next"
 MAX_RANGE = timedelta(days=42)
 MAX_EVENT_LENGTH = timedelta(days=31)
 SPLIT_CACHE = "split_balance"
+STOCKHOLM = ZoneInfo("Europe/Stockholm")
+SHOPPING_LIST = re.compile(r"ink[öo]p|handl|shopping|grocer", re.IGNORECASE)
 FAILED_SV = {"event": "Kunde inte lägga till händelsen i kalendern.", "list_items": "Kunde inte lägga till i listan.",
              "expense": "Kunde inte spara utgiften i Split."}
 CHECKLISTS_CACHE = "voice_checklists"
@@ -130,6 +135,12 @@ def create_app(
         assistant = Assistant(settings.anthropic_key, name=settings.assistant_name,
                               aliases=settings.assistant_aliases, people=dict(settings.split_people))
     voice_log = VoiceLog(store)
+    plan_people = settings.split_people or ((("alex", "Alex"), ("sam", "Sam")) if settings.demo else ())
+    day_plan = DayPlan(store, plan_people) if plan_people else None
+    dinners: Dinners | None = None
+    if settings.demo or settings.anthropic_key:
+        dinners = Dinners(store, demo.dinners if settings.demo else
+                          lambda days, recent, wish: suggest(settings.anthropic_key, days, recent, settings.dinner_notes, wish))
 
     app = FastAPI(title="Family dashboard", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -285,6 +296,8 @@ def create_app(
             "financesUrl": settings.finances_url,
             "appsUrl": settings.apps_url if not settings.apps_for or who.lower() in settings.apps_for else None,
             "spotify": settings.demo or spotify.connected,
+            "plan": dict(plan_people) or None,
+            "dinners": dinners is not None,
             "countdown": {"to": settings.countdown_to, "from": settings.countdown_from or None,
                           "label": settings.countdown_label} if settings.countdown_to else None,
             "defaultCalendar": settings.default_calendar or None,
@@ -313,7 +326,7 @@ def create_app(
         return {**result, "canAdd": google.can_add_events}
 
     @app.get("/api/trips")
-    def upcoming_trips():
+    def upcoming_trips() -> dict:
         if settings.demo:
             return demo.trips()
         now = datetime.now().astimezone()
@@ -326,6 +339,86 @@ def create_app(
 
         events = cache.get_or_set("trip_events", 600, lambda: with_google(load))
         return {"trips": trips.group_trips(events, home, now)}
+
+    # -- who does what tomorrow, and what's for dinner ----------------------------------------
+
+    def parse_day(value: str) -> date:
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise ApiError(400, "bad_date", "Pick a valid date.") from exc
+
+    def with_store(fn: Callable):
+        try:
+            return fn()
+        except StoreError as exc:
+            log.warning("Store: %s", exc)
+            raise ApiError(502, "store_error", "Kunde inte spara. Försök igen.") from exc
+
+    def planner() -> DayPlan:
+        if day_plan is None:
+            raise ApiError(404, "plan_off", "Set SPLIT_PEOPLE to plan who does what.")
+        return day_plan
+
+    @app.get("/api/plan")
+    def plan_days(start: str, days: int = 14):
+        return {"days": with_store(lambda: planner().days(parse_day(start), days))}
+
+    @app.put("/api/plan/{day}")
+    def plan_day(day: str, field: str = Body(..., embed=True), value: str | None = Body(None, embed=True)):
+        chosen = parse_day(day)
+        try:
+            with_store(lambda: planner().set(chosen, {field: value}))
+        except ValueError as exc:
+            raise ApiError(400, "bad_choice", "That can't be chosen.") from exc
+        return with_store(lambda: planner().days(chosen, 1))[0]
+
+    def with_dinners(fn: Callable):
+        if dinners is None:
+            raise ApiError(404, "dinners_off", "Set ANTHROPIC_API_KEY for dinner suggestions.")
+        try:
+            return with_store(lambda: fn(dinners))
+        except DinnerError as exc:
+            raise ApiError(502, "dinner_error", str(exc)) from exc
+
+    def today_here() -> date:
+        return datetime.now(STOCKHOLM).date()
+
+    @app.get("/api/dinners")
+    def upcoming_dinners():
+        def load():
+            try:
+                away = upcoming_trips()["trips"]
+            except (ApiError, requests.RequestException):
+                away = []  # better a dinner too many than none
+            return with_dinners(lambda d: d.upcoming(today_here(), lambda day: trips.away_for_dinner(away, day)))
+        return {"dinners": load()}
+
+    @app.post("/api/dinners/{day}/swap")
+    def swap_dinner(day: str, wish: str = Body("", embed=True)):
+        chosen = parse_day(day)
+        if not today_here() <= chosen <= today_here() + timedelta(days=60):
+            raise ApiError(400, "bad_date", "Pick a day in the next two months.")
+        dish, before = with_dinners(lambda d: d.change(chosen, today_here(), " ".join(wish.split())[:120]))
+        return {"date": day, "before": before, **dish}
+
+    @app.post("/api/dinners/{day}/shop")
+    def shop_for_dinner(day: str):
+        chosen = parse_day(day)
+        dish = with_dinners(lambda d: d.get(chosen))
+        if not dish:
+            raise ApiError(404, "no_dinner", "Ingen middag är planerad den dagen.")
+        shown = [lst for lst in with_keep(lambda k: k.lists())
+                 if lst.get("id") and lst.get("kind", "list") == "list" and not lst.get("error")]
+        target = next((lst for lst in shown if SHOPPING_LIST.search(lst["title"])), None)
+        if target is None:
+            raise ApiError(404, "no_shopping_list", "Hittar ingen inköpslista.")
+        name = lambda text: text.split(",")[0].strip().casefold()
+        there = {name(i["text"]) for i in target["items"] if not i["checked"]}
+        items = [i for i in dish["ingredients"] if name(i) not in there]
+        ids = with_keep(lambda k: k.add_items(target["id"], items))[1] if items else []
+        with_dinners(lambda d: d.put(chosen, {**dish, "shopped": True}, today_here()))
+        return {"list": target["title"], "list_id": target["id"], "items": items, "ids": ids}
 
     def forget_events() -> None:
         cache.discard(lambda key: isinstance(key, tuple) and key[0] == "events")
@@ -564,6 +657,20 @@ def create_app(
             return {"type": kind, "title": action["title"], "calendar": action["calendar_name"],
                     "allDay": action["allDay"], "start": action["start"], "end": action["end"],
                     "undo": [{"kind": "event", "calendar": action["calendar"], "id": created["eventId"]}]}
+        if kind == "day_plan":
+            day = date.fromisoformat(action["date"])
+            before = with_store(lambda: planner().set(day, action["changes"]))
+            return {"type": kind, "date": action["date"], "lines": action["lines"],
+                    "undo": [{"kind": "day_plan", "date": action["date"], "changes": before}]}
+        if kind == "dinner_change":
+            changed = swap_dinner(action["date"], action["dish"])
+            return {"type": kind, "date": action["date"], "title": changed["title"],
+                    "undo": [{"kind": "dinner", "date": action["date"], "dish": changed["before"]}]}
+        if kind == "dinner_show":
+            dish = with_dinners(lambda d: d.get(date.fromisoformat(action["date"])))
+            if not dish:
+                raise ApiError(404, "no_dinner", "Ingen middag är planerad den dagen.")
+            return {**action, **dish, "undo": []}
         if kind in ("weather", "answer"):
             return {**action, "undo": []}  # shown and read aloud by the iPad; nothing to change
         if kind == "undo":
@@ -589,6 +696,10 @@ def create_app(
             delete_event(step["calendar"], step["id"])
         elif step["kind"] == "expense":
             delete_split_expense(int(step["id"]))
+        elif step["kind"] == "day_plan":
+            with_store(lambda: planner().set(date.fromisoformat(step["date"]), step["changes"]))
+        elif step["kind"] == "dinner":
+            with_dinners(lambda d: d.put(date.fromisoformat(step["date"]), step["dish"], today_here()))
 
     def undo_entry(entry: dict | None) -> dict:
         """Undo everything one logged command did; what's already gone counts as undone."""
@@ -615,7 +726,7 @@ def create_app(
             "at": datetime.now(zone).isoformat(timespec="seconds"), "who": request.state.user[0],
             "text": text, "done": shown, "failed": failed, "reply": reply, "undo": undo,
         })
-        touched = {a["type"] for a in done} | ({"list_items", "event", "expense"} if "undo" in {a["type"] for a in done} else set())
+        touched = {a["type"] for a in done} | ({"list_items", "event", "expense", "day_plan", "dinner_change"} if "undo" in {a["type"] for a in done} else set())
         return {"text": text, "done": shown, "failed": failed, "reply": reply, "log_id": log_id,
                 "undoable": bool(undo), "touched": sorted(touched)}
 
@@ -641,7 +752,8 @@ def create_app(
         context_done = time.monotonic()
         try:
             plan = assistant.plan(text, *names, zone, datetime.now(zone),
-                                  weather=settings.demo or settings.weather_configured)
+                                  weather=settings.demo or settings.weather_configured,
+                                  day_plan=day_plan is not None, dinners=dinners is not None)
         except AssistantError as exc:  # logged too, so a failed command shows up in the voice log
             return finish_command(request, text, zone, [], [str(exc)], "")
         planned = time.monotonic()

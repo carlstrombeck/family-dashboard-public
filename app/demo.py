@@ -245,6 +245,22 @@ def trips() -> dict:
     ]}
 
 
+def dinners(days: list[date], recent: list[str], wish: str = "") -> dict[str, dict]:
+    dishes = [("Köttbullar med potatismos", 30, ["Blandfärs, 500 g", "Potatis, 1 kg", "Grädde, 3 dl", "Lingonsylt"]),
+              ("Ugnsbakad lax med dillsås", 35, ["Laxfilé, 600 g", "Dill, 1 kruka", "Crème fraiche, 2 dl", "Potatis, 800 g"]),
+              ("Tacos", 25, ["Nötfärs, 500 g", "Tortillabröd, 8 st", "Tomater, 4 st", "Gurka", "Riven ost, 150 g"]),
+              ("Krämig tomatsoppa med ostmackor", 25, ["Krossade tomater, 800 g", "Lök", "Grädde, 2 dl", "Bröd", "Ost"]),
+              ("Kyckling i ugn med rotfrukter", 60, ["Kycklinglår, 1 kg", "Morötter, 4 st", "Palsternacka, 2 st"]),
+              ("Pannkakor med blåbär", 30, ["Ägg, 4 st", "Mjölk, 6 dl", "Vetemjöl, 3 dl", "Blåbär, 300 g"])]
+    fresh = [d for d in dishes if d[0] not in recent] or dishes
+    made = {}
+    for n, day in enumerate(days):
+        title, minutes, ingredients = fresh[n % len(fresh)]
+        made[day.isoformat()] = {"title": wish or title, "minutes": minutes, "ingredients": ingredients,
+                                 "steps": ["Förbered ingredienserna.", "Laga maten.", "Servera."]}
+    return made
+
+
 def spotify() -> dict:
     return {"playing": True, "progress": 74_000,
             "item": {"title": "Here Comes the Sun", "artist": "The Beatles", "image": None, "duration": 185_000, "url": None},

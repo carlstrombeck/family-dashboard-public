@@ -84,6 +84,11 @@
     </div>
 
     <div class="side" id="side">
+      <section class="panel plan" id="plan-panel" hidden>
+        <header class="panel-head"><h2 id="plan-title"></h2><button type="button" class="tile-button" id="plan-more" data-i18n="planWeek">Plan ahead</button></header>
+        <div class="panel-body" id="plan"></div>
+      </section>
+      <section class="panel dinner" id="dinner-panel" hidden></section>
       <section class="panel countdown" id="countdown-panel" hidden>
         <div class="cd-label" id="cd-label"></div>
         <div class="cd-time" id="cd-time"></div>
@@ -146,7 +151,10 @@
       <div class="sheet-actions"><button type="button" id="vs-close" data-i18n="close">Stäng</button></div>
     </div>
   </div>
-  <div class="voice-bubble" id="voice-bubble" hidden></div>
+  <div class="voice-stack">
+    <div class="voice-bubble" id="voice-bubble" hidden></div>
+    <ul class="voice-jobs" id="voice-jobs" aria-live="polite"></ul>
+  </div>
   <div class="toast" id="toast" hidden></div>
 </body>
 </html>

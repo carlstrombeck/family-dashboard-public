@@ -72,6 +72,8 @@ class Settings:
     trips_calendar: str = ""
     countdown_label: str = ""
     apps_for: tuple[str, ...] = ()
+    # Who eats and what to avoid, for the dinner suggestions. A setting since it's about the family.
+    dinner_notes: str = ""
 
     # Google accounts that are always admins; more members can live in the dashboard_members table.
     admins: tuple[str, ...] = ()
@@ -176,4 +178,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         trips_home=env.get("TRIPS_HOME", "").strip(),
         trips_calendar=env.get("TRIPS_CALENDAR", "").strip(),
         countdown_label=env.get("COUNTDOWN_LABEL", "").strip(),
+        dinner_notes=env.get("DINNER_NOTES", "").strip(),
     )

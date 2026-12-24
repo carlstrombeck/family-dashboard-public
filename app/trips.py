@@ -14,7 +14,7 @@ An all-day trip that overlaps one found from flights or trains is the same trip.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from urllib.parse import quote
 
 from .gcal import API, normalize_event
@@ -168,3 +168,20 @@ def group_trips(events: list[dict], home: str, now: datetime) -> list[dict]:
     for trip in upcoming:
         trip["modes"] = list(dict.fromkeys(trip["modes"]))
     return upcoming[:MAX_TRIPS]
+
+
+def away_for_dinner(trips: list[dict], day: date) -> bool:
+    """Not home at 18:00 that day. Days away without times count whole; a trip with no way home, a week."""
+    evening = datetime.combine(day, time(18))
+
+    def moment(value: str, whole_day: time) -> datetime:
+        if "T" not in value or value[11:19] == "00:00:00":  # a date, or midnight standing in for one
+            return datetime.combine(date.fromisoformat(value[:10]), whole_day)
+        return datetime.fromisoformat(value).replace(tzinfo=None)  # local time where the leg is
+
+    for trip in trips:
+        start = moment(trip["start"], time(0))
+        end = moment(trip["end"], time(23, 59)) if trip["end"] else start + timedelta(days=7)
+        if start <= evening < end:
+            return True
+    return False

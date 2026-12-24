@@ -44,8 +44,7 @@ word "NAME"HEARD_AS may still be at the start; ignore it.
   without a year means the next time that date comes. A day followed by two numbers ("fredag 22
   till 01", "imorgon 17-18") is a start and an end time. Without a time, make it all-day. If no
   calendar is named, use the first one listed.
-SPLIT_RULES
-- Taking back the last command ("nej, det blev fel", "ta bort det jag nyss la till"): undo_last.
+SPLIT_RULESPLAN_RULES- Taking back the last command ("nej, det blev fel", "ta bort det jag nyss la till"): undo_last.
 - Asking about the weather ("hur är vädret idag", "blir det regn imorgon", "behöver jag jacka"):
   show_weather for today or tomorrow. Only those two days are known; for other days, use
   answer_question to say so.
@@ -82,8 +81,47 @@ def _by_name(entries: list[dict], key: str) -> dict[str, dict]:
     return named
 
 
-def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict[str, str]) -> list[dict]:
+def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict[str, str],
+           day_plan: bool = False, dinners: bool = False) -> list[dict]:
     tools = []
+    if day_plan and people:
+        who = {"type": ["string", "null"], "enum": [*people, "none", None]}
+        tools.append({
+            "name": "set_day_plan",
+            "description": "Note who drops off or picks up at preschool on a day, and who works from home, at the office or is off.",
+            "strict": True,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD"},
+                    "drop_off": {**who, "description": "null when not mentioned; 'none' when nobody needs to"},
+                    "pick_up": {**who, "description": "null when not mentioned; 'none' when nobody needs to"},
+                    "work": {"type": "array", "items": {
+                        "type": "object",
+                        "properties": {"person": {"type": "string", "enum": list(people)},
+                                       "place": {"type": "string", "enum": list(WORK_SV)}},
+                        "required": ["person", "place"], "additionalProperties": False}},
+                },
+                "required": ["date", "drop_off", "pick_up", "work"],
+                "additionalProperties": False,
+            },
+        })
+    if dinners:
+        tools.append({
+            "name": "dinner",
+            "description": "Show the planned dinner for a day, or change it to another dish.",
+            "strict": True,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD; today unless another day was said"},
+                    "action": {"type": "string", "enum": ["show", "change"]},
+                    "dish": {"type": ["string", "null"], "description": "The dish asked for; null for a new suggestion"},
+                },
+                "required": ["date", "action", "dish"],
+                "additionalProperties": False,
+            },
+        })
     if lists:
         tools.append({
             "name": "add_list_items",
@@ -246,6 +284,33 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
         description = " ".join(str(data.get("description", "")).split())[:200]
         return {"type": "expense", "description": description, "amount": amount,
                 "paid_by": data["paid_by"], "date": day.isoformat(), "category": category}
+    if name == "set_day_plan":
+        day = _day(data["date"])
+        if not -1 <= (day - today).days <= 60:
+            raise ValueError("date too far away")
+        changes, lines = {}, []
+        for field_name, key, verb in (("drop_off", "drop", "lämnar"), ("pick_up", "pickup", "hämtar")):
+            who = data.get(field_name)
+            if who is not None:
+                if who != "none" and who not in people:
+                    raise ValueError("unknown person")
+                changes[key] = who
+                lines.append(f"{people.get(who, 'Ingen')} {verb}")
+        for entry in data.get("work") or []:
+            if entry["person"] not in people:
+                raise ValueError("unknown person")
+            changes[f"work:{entry['person']}"] = entry["place"]
+            lines.append(f"{people[entry['person']]} {WORK_SV[entry['place']]}")
+        if not changes:
+            raise ValueError("nothing to plan")
+        return {"type": "day_plan", "date": day.isoformat(), "changes": changes, "lines": lines}
+    if name == "dinner":
+        day = _day(data["date"])
+        if not 0 <= (day - today).days <= 60:
+            raise ValueError("date too far away")
+        dish = " ".join(str(data.get("dish") or "").split())[:120]
+        return {"type": "dinner_change" if data.get("action") == "change" else "dinner_show",
+                "date": day.isoformat(), "dish": dish}
     if name == "undo_last":
         return {"type": "undo"}
     if name == "show_weather":
@@ -260,6 +325,15 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
     raise ValueError(f"unknown tool {name}")
 
 
+WORK_SV = {"home": "jobbar hemma", "office": "är på kontoret", "off": "är ledig"}
+PLAN_RULES = """- Who drops off or picks up the child at preschool, or who works from home or goes to the office
+  ("PAYER lämnar imorgon", "OTHER hämtar på fredag", "PAYER jobbar hemma på tisdag"): set_day_plan,
+  never add_event. "Jag" doesn't tell who is speaking: then answer in text, asking who.
+- What's for dinner ("vad blir det till middag"), another suggestion ("byt middagen") or a dish for a
+  day ("på fredag äter vi tacos"): dinner. Dinner at a restaurant or with guests is add_event. How to
+  cook something in general is answer_question.
+"""
+
 SPLIT_RULES = """- Logging a shared cost ("PAYER betalade…", "lägg till utgift…", "i split", "i ekonomin"):
   add_expense. Amounts are Swedish kronor. Spoken thousands come out as "12 000", "12.000" or
   "12,000": all mean twelve thousand. The payer is one of PEOPLE; if the sentence doesn't name
@@ -269,11 +343,13 @@ SPLIT_RULES = """- Logging a shared cost ("PAYER betalade…", "lägg till utgif
 
 def system_prompt(name: str, aliases: Sequence[str], people: dict[str, str]) -> str:
     heard = ", ".join(f'"{a}"' for a in aliases)
-    split = ""
+    split = plan = ""
     if people:
+        first, *others = people.values()
+        plan = PLAN_RULES.replace("PAYER", first).replace("OTHER", others[0] if others else first)
         names = " or ".join(f"{label} ({pid})" for pid, label in people.items())
         split = SPLIT_RULES.replace("PAYER", next(iter(people.values()))).replace("PEOPLE", names)
-    return (SYSTEM.replace("SPLIT_RULES", split).replace("NAME", name)
+    return (SYSTEM.replace("SPLIT_RULES", split).replace("PLAN_RULES", plan).replace("NAME", name)
             .replace("HEARD_AS", f" (often heard as {heard})" if heard else ""))
 
 
@@ -292,7 +368,7 @@ class Assistant:
         self._system = system_prompt(name, aliases, self._people)
 
     def plan(self, text: str, lists: list[dict], calendars: list[dict], zone: ZoneInfo, now: datetime,
-             weather: bool = False) -> Plan:
+             weather: bool = False, day_plan: bool = False, dinners: bool = False) -> Plan:
         text = " ".join(text.split())[:MAX_TEXT]
         if not text:
             raise AssistantError(f"Säg något efter {self.name}.")
@@ -307,7 +383,7 @@ class Assistant:
             "model": MODEL,
             "max_tokens": 2048,  # room for a recipe
             "system": self._system,
-            "tools": _tools(lists, calendars, weather, self._people),
+            "tools": _tools(lists, calendars, weather, self._people, day_plan, dinners),
             "messages": [{"role": "user", "content": f"{json.dumps(context, ensure_ascii=False)}\n\nCommand: {text}"}],
         }
         try:

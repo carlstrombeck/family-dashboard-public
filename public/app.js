@@ -9,7 +9,7 @@ const VIEW_KEY = "calendarView";
 const BACK_TO_TODAY_MS = 2 * 60_000; // a browsed week returns to today after two minutes untouched
 // How often each part asks for news. The server keeps answers about as long, so this is what it costs.
 const REFRESH = { calendar: 2 * 60_000, lists: 30_000, weather: 10 * 60_000, accounts: 60_000, trips: 10 * 60_000,
-  spotify: 10_000, version: 5 * 60_000 };
+  spotify: 10_000, version: 5 * 60_000, plan: 60_000, dinners: 10 * 60_000 };
 const TOMORROW_WEATHER_FROM = 20; // from 20:00 the header shows tomorrow's weather
 const REQUEST_TIMEOUT = 20_000;
 const LINGER_MS = 4_000; // a ticked item stays in place briefly so a wrong tap is easy to undo
@@ -50,6 +50,11 @@ const STRINGS = {
     answered: "Answered", weatherShown: "Showed the weather", micBlocked: "The microphone is blocked. Allow it in Safari's settings for this site.",
     heardNothing: "Didn't catch that.", voiceFailed: "Speech recognition failed",
     prevWeek: "Previous week", nextWeek: "Next week",
+    planWeek: "Plan ahead", planTitle: "Who does what", dropOff: "Drop-off", pickUp: "Pick-up", nobody: "None",
+    work: { home: "Home", office: "Office", off: "Off" }, freeDay: "Day off", firstUp: "First up",
+    dinner: "Dinner", tonight: "Tonight", swap: "Swap", shop: "Shop for it", shopped: "On the list", recipe: "Recipe",
+    minutes: (n) => `${n} min`, ingredients: "Ingredients", nothingToBuy: "Everything is already on the list",
+    onList: (n, list) => `${n} item${n === 1 ? "" : "s"} → ${list}`, tapToListen: (name) => `Tap for ${name}`, queued: "Waiting…",
   },
   sv: {
     calendar: "Kalender", agenda: "Schema", today: "Idag", tomorrow: "Imorgon", allDay: "Heldag",
@@ -86,6 +91,11 @@ const STRINGS = {
     answered: "Svarade", weatherShown: "Visade vädret", micBlocked: "Mikrofonen är blockerad. Tillåt den i Safaris inställningar för sidan.",
     heardNothing: "Jag hörde inget.", voiceFailed: "Taligenkänningen fungerade inte",
     prevWeek: "Föregående vecka", nextWeek: "Nästa vecka",
+    planWeek: "Planera", planTitle: "Vem gör vad", dropOff: "Lämnar", pickUp: "Hämtar", nobody: "Ingen",
+    work: { home: "Hemma", office: "Kontor", off: "Ledig" }, freeDay: "Ledig dag", firstUp: "Först",
+    dinner: "Middag", tonight: "Ikväll", swap: "Byt", shop: "Handla", shopped: "På listan", recipe: "Recept",
+    minutes: (n) => `${n} min`, ingredients: "Ingredienser", nothingToBuy: "Allt står redan på listan",
+    onList: (n, list) => `${n} ${n === 1 ? "vara" : "varor"} → ${list}`, tapToListen: (name) => `Tryck för ${name}`, queued: "Väntar…",
   },
 };
 
@@ -303,11 +313,15 @@ function tickClock() {
     state.minute = now.getMinutes();
     renderCalendar(); // past / ongoing events
     renderWeather(); // switches to tomorrow at 20:00
+    renderPlan(); // from today to tomorrow in the afternoon
+    if (now.getHours() === 0 && now.getMinutes() === 1) { loadPlan(); loadDinners(); }
     renderStatus();
   }
 
-  // Reload once a night so the iPad picks up new versions and never runs for weeks straight.
-  if (now.getHours() === 3 && Date.now() - state.loadedAt > 3_600_000) location.reload();
+  // Reload once a night so the screen never runs for weeks straight. New versions are picked up anyway
+  // (checkVersion). Safari stops listening after a reload until someone taps, so with hands-free on, weekly.
+  const often = voice.handsFree ? 6 * 86_400_000 : 3_600_000;
+  if (now.getHours() === 3 && Date.now() - state.loadedAt > often) location.reload();
 }
 
 function renderStatus() {
@@ -883,7 +897,7 @@ async function loadTrips() {
 function renderTrips() {
   const trips = state.trips || [];
   $("trips-panel").hidden = !trips.length;
-  fitSide();
+  arrangeTiles();
   if (!trips.length) return;
   const sv = document.documentElement.lang === "sv";
   const place = (name) => name.split(" → ").map((p) => (sv && PLACES_SV[p]) || p).join(" → ");
@@ -904,6 +918,205 @@ function renderTrips() {
         h("span", { class: "trip-when" }, away ? t.tripNow : t.tripIn(days))),
       h("div", { class: "trip-detail" }, when, h("span", { class: "trip-flights" }, trip.flights.join(" · "))));
   }));
+}
+
+// ---------- who does what, today or tomorrow ----------
+// Until the afternoon the tile is about today; from 17:00, once everyone's picked up, about tomorrow.
+
+const PLAN_TURNS = 17;
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+let planWrites = Promise.resolve(); // one at a time, so two quick taps don't overwrite each other
+let planPending = 0;
+
+async function loadPlan() {
+  if (!state.config.plan || planPending) return;
+  let days;
+  try {
+    ({ days } = await api(`/api/plan?start=${isoDay(new Date())}&days=14`));
+  } catch {
+    return; // keep what's showing
+  }
+  if (planPending) return; // something was tapped meanwhile
+  state.plan = days;
+  renderPlan();
+}
+
+const planValue = (day, field) => (field.startsWith("work:") ? day.work[field.slice(5)] : day[field]) || null;
+
+function setPlan(day, field, value) {
+  if (field.startsWith("work:")) day.work[field.slice(5)] = value;
+  else day[field] = value;
+  renderPlan();
+  planPending++;
+  planWrites = planWrites
+    .then(() => api(`/api/plan/${day.date}`, { method: "PUT", body: JSON.stringify({ field, value }) }))
+    .catch(() => toast(t.saveFailed))
+    .finally(() => { planPending--; if (!planPending) loadPlan(); });
+}
+
+// The fields of a day: [field, label, [[value, text], …]].
+function planFields() {
+  const people = Object.entries(state.config.plan);
+  const places = ["home", "office", "off"].map((p) => [p, t.work[p]]);
+  return [
+    ["drop", t.dropOff, [...people, ["none", t.nobody]]],
+    ["pickup", t.pickUp, [...people, ["none", t.nobody]]],
+    ...people.map(([id, name]) => [`work:${id}`, name, places]),
+  ];
+}
+
+// Last week's choice shows as a dashed hint until somebody picks.
+function planChoice(day, [field, label, options]) {
+  const value = planValue(day, field);
+  const usual = value ? null : planValue(day.usual, field);
+  return h("div", { class: "plan-field", role: "group", "aria-label": label },
+    h("span", { class: "plan-label" }, label),
+    h("span", { class: "seg" }, options.map(([id, text]) => h("button", {
+      type: "button",
+      class: id === value ? "on" : id === usual ? "usual" : "",
+      "aria-pressed": String(id === value),
+      onclick: () => setPlan(day, field, id === value ? null : id),
+    }, text))));
+}
+
+function planDay() {
+  const now = new Date();
+  const shown = startOfDay(now);
+  if (now.getHours() >= PLAN_TURNS) shown.setDate(shown.getDate() + 1);
+  return shown;
+}
+
+function renderPlan() {
+  const shown = planDay();
+  const iso = isoDay(shown);
+  const day = (state.plan || []).find((d) => d.date === iso);
+  $("plan-panel").hidden = !day;
+  if (day) {
+    const isToday = shown <= new Date();
+    $("plan-title").replaceChildren(isToday ? t.today : t.tomorrow, h("span", { class: "plan-date" }, ` ${fmt.weekdayDate.format(shown)}`));
+    const chosen = planFields().some(([field]) => planValue(day, field));
+    const events = ((state.calendar && state.calendar.events) || [])
+      .filter((e) => !e.allDay && isoDay(new Date(e.start)) === iso && new Date(e.end) > new Date())
+      .sort((a, b) => new Date(a.start) - new Date(b.start));
+    const forecast = state.weather && state.weather.days.find((d) => d.date === iso);
+    $("plan").replaceChildren(
+      day.free && !chosen ? h("div", { class: "plan-free" }, t.freeDay)
+        : h("div", { class: "plan-fields" }, planFields().map((f) => planChoice(day, f))),
+      h("div", { class: "plan-foot" },
+        forecast && h("span", {}, `${weatherIcon(forecast.code)} ${degrees(forecast.min)} – ${degrees(forecast.max)}`,
+          (forecast.rainChance || 0) >= 30 && ` · ☔ ${forecast.rainChance}%`),
+        events[0] && h("span", { class: "plan-first" }, `${t.firstUp}: ${fmt.time.format(new Date(events[0].start))} ${events[0].title || t.noTitle}`)));
+  }
+  if (!$("voice-sheet").hidden && document.querySelector(".plan-days")) renderPlanSheet();
+  arrangeTiles();
+}
+
+function renderPlanSheet() {
+  const fields = planFields();
+  document.querySelector(".plan-days").replaceChildren(...(state.plan || []).map((day) => {
+    const date = parseWhen(day.date, true);
+    return h("div", { class: `plan-day${day.free ? " free" : ""}` },
+      h("div", { class: "plan-day-name" }, cap(fmt.weekdayDate.format(date)), day.free && h("span", { class: "plan-label" }, ` ${t.freeDay}`)),
+      h("div", { class: "plan-fields" }, fields.map((f) => planChoice(day, f))));
+  }));
+}
+
+function openPlan() {
+  showSheet(t.planTitle, h("div", { class: "plan-days" }));
+  renderPlanSheet();
+}
+
+// ---------- dinner: tonight and the next few, suggested ----------
+
+async function loadDinners() {
+  if (!state.config.dinners) return;
+  try {
+    state.dinners = (await api("/api/dinners", { timeout: 60_000 })).dinners; // new suggestions take a while
+  } catch {
+    // keep what's showing
+  }
+  renderDinners();
+}
+
+function dinnerDay(date) {
+  const days = Math.round((parseWhen(date, true) - startOfDay(new Date())) / 86_400_000);
+  return days === 0 ? t.tonight : days === 1 ? t.tomorrow : cap(fmt.weekdayDate.format(parseWhen(date, true)));
+}
+
+const shortDay = (date) => { const d = parseWhen(date, true); return `${cap(fmt.shortWeekday.format(d))} ${fmt.shortDate.format(d)}`; };
+
+function dinnerButtons(dish) {
+  const busy = state.dinnerBusy === dish.date;
+  return h("div", { class: "dinner-buttons" },
+    h("button", { type: "button", class: "tile-button", disabled: busy, onclick: () => swapDinner(dish) }, busy ? "…" : `↻ ${t.swap}`),
+    h("button", { type: "button", class: "tile-button", disabled: busy || dish.shopped, onclick: () => shopForDinner(dish) },
+      dish.shopped ? `✓ ${t.shopped}` : `🛒 ${t.shop}`));
+}
+
+function renderDinners() {
+  const today = isoDay(new Date());
+  const dishes = (state.dinners || []).filter((d) => d.date >= today);
+  $("dinner-panel").hidden = !dishes.length;
+  if (dishes.length) {
+    const [next, ...later] = dishes;
+    $("dinner-panel").replaceChildren(
+      h("header", { class: "panel-head" }, h("h2", {}, t.dinner), h("span", { class: "dinner-when" }, dinnerDay(next.date))),
+      h("div", { class: "panel-body" },
+        h("button", { type: "button", class: "dinner-title", onclick: () => openDinner(next) }, next.title,
+          next.minutes && h("span", { class: "dinner-minutes" }, ` ${t.minutes(next.minutes)}`)),
+        dinnerButtons(next),
+        h("div", { class: "dinner-later" }, later.map((dish) => h("button", { type: "button", onclick: () => openDinner(dish) },
+          h("span", { class: "dinner-day" }, shortDay(dish.date)), h("span", {}, dish.title))))));
+  }
+  arrangeTiles();
+}
+
+function openDinner(dish) {
+  showSheet(`${dinnerDay(dish.date)} · ${dish.title}`, h("div", { class: "recipe" },
+    dinnerButtons(dish),
+    h("h3", {}, t.ingredients), h("ul", {}, dish.ingredients.map((i) => h("li", {}, i))),
+    h("h3", {}, t.recipe), h("ol", {}, dish.steps.map((step) => h("li", {}, step)))));
+}
+
+async function dinnerAction(dish, path, done) {
+  const open = !!document.querySelector(".recipe") && !$("voice-sheet").hidden;
+  state.dinnerBusy = dish.date;
+  renderDinners();
+  if (open) openDinner(dish);
+  let result = null;
+  try {
+    result = await api(`/api/dinners/${dish.date}/${path}`, { method: "POST", body: JSON.stringify({ wish: "" }), timeout: 60_000 });
+  } catch (err) {
+    toast(err.message || t.saveFailed);
+  }
+  state.dinnerBusy = null;
+  if (result) done(result);
+  renderDinners();
+  if (open && !$("voice-sheet").hidden && document.querySelector(".recipe")) {
+    openDinner((state.dinners || []).find((d) => d.date === dish.date) || dish);
+  }
+}
+
+function swapDinner(dish) {
+  return dinnerAction(dish, "swap", (fresh) => {
+    state.dinners = state.dinners.map((d) => (d.date === fresh.date ? fresh : d));
+  });
+}
+
+function shopForDinner(dish) {
+  return dinnerAction(dish, "shop", ({ list, list_id: listId, items, ids }) => {
+    state.dinners = state.dinners.map((d) => (d.date === dish.date ? { ...d, shopped: true } : d));
+    loadLists();
+    if (!items.length) { toast(t.nothingToBuy); return; }
+    toast(t.onList(items.length, list), { label: t.undo, run: async () => {
+      for (const id of ids) {
+        try {
+          await api(`/api/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(id)}`, { method: "DELETE" });
+        } catch { /* already gone */ }
+      }
+      loadLists();
+    } });
+  });
 }
 
 // ---------- points & balances ----------
@@ -1181,7 +1394,7 @@ function listPanel(key) {
 // The right-hand column holds the balances (and the finances link) and the second half of the lists.
 function fitSide() {
   const shown = (id) => !$(id).hidden && $("side").contains($(id));
-  const empty = !shown("accounts-panel") && !shown("countdown-panel") && !shown("trips-panel")
+  const empty = !["plan-panel", "accounts-panel", ...TILES].some(shown)
     && !$("more-lists").childElementCount;
   $("side").hidden = empty;
   document.body.classList.toggle("no-side", empty);
@@ -1195,35 +1408,43 @@ function placeSpotify() {
   if (wideHeader.matches) $("weather").before($("spotify-panel"));
   else $("lists").append($("spotify-panel"));
 }
-wideHeader.addEventListener("change", placeSpotify);
+wideHeader.addEventListener("change", () => { placeSpotify(); arrangeTiles(); });
+
+const TILES = ["dinner-panel", "trips-panel", "countdown-panel"]; // placed in this order, most useful first
 
 function placeLists(panels) {
-  $("side").prepend($("countdown-panel"), $("trips-panel"));
+  $("side").prepend($("plan-panel"), ...TILES.map($)); // out of the way while the lists are replaced
   const split = Math.ceil(panels.length / 2);
   $("lists").replaceChildren(...panels.slice(0, split), $("spotify-panel"));
   placeSpotify();
   $("more-lists").replaceChildren(...panels.slice(split));
-  state.compactLists = null;
-  fitSide();
+  state.tilePlaces = null;
+  arrangeTiles();
 }
 
-// When the lists in the middle column are short, the countdown and trips move in under them, so the
-// column isn't mostly empty and the right-hand one has room to breathe.
-const SHORT_ITEMS = 4;
-
+// Each tile goes in the column with the most room left, reckoned from how many items the lists have open.
 function arrangeTiles() {
-  if (!state.lists || !state.lists.length) return;
   const now = Date.now();
-  const middle = state.lists.slice(0, Math.ceil(state.lists.length / 2));
-  const open = middle.reduce((n, list) => n + (list.kind === "note" ? 3 : list.error ? 1
+  const lists = state.lists || [];
+  const split = Math.ceil(lists.length / 2);
+  const height = (some) => some.reduce((sum, list) => sum + 150 + 57 * (list.kind === "note" ? 3 : list.error ? 1
     : (list.items || []).filter((it) => !it.checked || (state.lingering.get(it.id) || 0) > now).length), 0);
-  const short = open <= SHORT_ITEMS;
-  if (short === state.compactLists) return;
-  state.compactLists = short;
-  const tiles = [$("countdown-panel"), $("trips-panel")];
-  if (short) $("lists").append(...tiles);
-  else $("side").prepend(...tiles);
-  placeSpotify();
+  let middle = height(lists.slice(0, split)) + (wideHeader.matches || $("spotify-panel").hidden ? 0 : 100);
+  let side = height(lists.slice(split)) + ($("accounts-panel").hidden ? 0 : 200) + ($("plan-panel").hidden ? 0 : 230);
+  const size = { "dinner-panel": 260, "trips-panel": 90 + 68 * (state.trips || []).length, "countdown-panel": 165 };
+  const places = TILES.map((id) => {
+    if ($(id).hidden) return "side";
+    if (middle <= side) { middle += size[id]; return "lists"; }
+    side += size[id];
+    return "side";
+  });
+  if (places.join() !== state.tilePlaces) {
+    state.tilePlaces = places.join();
+    const inColumn = (column) => TILES.filter((_, i) => places[i] === column).map($);
+    $("lists").append(...inColumn("lists"));
+    $("plan-panel").after(...inColumn("side"));
+    placeSpotify();
+  }
   fitSide();
 }
 
@@ -1400,7 +1621,14 @@ const AWAIT_COMMAND_MS = 8000; // after a bare "ASCA", the next sentence is the 
 const NOTHING_HEARD_MS = 8000; // tap-to-talk gives up if Safari sends nothing at all
 const PAUSE_ENDS_MS = 2000; // Safari doesn't always mark a sentence final; a pause ends it
 
-const voice = { recognizer: null, mode: null, busy: false, awaitingUntil: 0, handsFree: false };
+const RETRY_MS = [1000, 3000, 10_000, 30_000]; // when the microphone can't be opened, try again ever more slowly
+
+// Commands wait in a queue and run one by one, in order, while the microphone goes on listening. So
+// "ASCA, lägg till fotboll imorgon" can be followed at once by "ASCA, lägg till köttbullar". The answers
+// are read out together when the queue is empty and nobody is in the middle of a new command; only then
+// does it stop listening, so it doesn't hear itself.
+const voice = { recognizer: null, mode: null, busy: false, speaking: false, jobs: [], awaitingUntil: 0, hearingUntil: 0,
+  handsFree: false, needsTap: false, retries: 0 };
 
 function voiceBubble(text, kind = "") {
   const el = $("voice-bubble");
@@ -1413,6 +1641,9 @@ function renderVoiceButtons() {
   $("mic").classList.toggle("active", voice.mode === "once");
   $("hands-free").classList.toggle("active", voice.handsFree);
   $("hands-free").setAttribute("aria-pressed", String(voice.handsFree));
+  const waits = voice.handsFree && voice.needsTap;
+  $("hands-free").classList.toggle("needs-tap", waits);
+  if (state.config.assistant) $("hands-free").textContent = waits ? t.tapToListen(state.config.assistant.name) : state.config.assistant.name;
 }
 
 function stopListening() {
@@ -1422,7 +1653,7 @@ function stopListening() {
   voice.mode = null;
   clearTimeout(voice.timer);
   if (r) { r.onend = null; r.onerror = null; r.onresult = null; r.abort(); }
-  if (wasOnce && !voice.busy) voiceBubble("");
+  if (wasOnce) voiceBubble("");
   renderVoiceButtons();
 }
 
@@ -1434,7 +1665,7 @@ function reportVoice(problem) {
 
 function voiceProblem(message, problem) {
   voiceBubble(message, "error");
-  setTimeout(() => { if (!voice.busy && !voice.recognizer) voiceBubble(""); }, 5000);
+  setTimeout(() => { if (voice.mode !== "once") voiceBubble(""); }, 5000);
   if (problem) reportVoice(problem);
 }
 
@@ -1465,6 +1696,7 @@ function listen(mode) {
   }
   r.onresult = (event) => {
     gotAnything = true;
+    voice.retries = 0;
     let interim = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
@@ -1481,19 +1713,22 @@ function listen(mode) {
     voice.timer = setTimeout(() => { if (voice.recognizer === r) finish(); }, PAUSE_ENDS_MS);
     const at = wakeAt(interim);
     if (mode === "once" || voice.awaitingUntil > Date.now() || at) {
+      voice.hearingUntil = Date.now() + PAUSE_ENDS_MS + 500; // somebody is giving a command: don't talk over it
       voiceBubble((at ? afterWake(interim, at) : interim) || t.listening, "listening");
     }
   };
   r.onerror = (event) => {
     failed = event.error !== "aborted";
     if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-      voice.handsFree = false;
-      saveHandsFree();
-      voiceProblem(t.micBlocked, event.error);
+      // After a reload Safari wants a tap first. Hands-free stays on and the next tap anywhere resumes it.
+      if (!voice.needsTap) reportVoice(event.error);
+      voice.needsTap = true;
+      if (mode === "once") voiceProblem(t.micBlocked);
     } else if (mode === "once" && event.error !== "aborted") {
       voiceProblem(event.error === "no-speech" ? t.heardNothing : `${t.voiceFailed} (${event.error})`, event.error);
     } else if (event.error !== "no-speech" && event.error !== "aborted") {
-      reportVoice(event.error);
+      if (!voice.retries) reportVoice(event.error); // once per spell of trouble
+      voice.retries++;
     }
   };
   r.onend = () => {
@@ -1502,11 +1737,12 @@ function listen(mode) {
     voice.recognizer = null;
     voice.mode = null;
     if (heard) finish();
-    else if (mode === "once" && !voice.busy && !gotAnything && !failed) voiceProblem(t.heardNothing, "ended-without-result");
+    else if (mode === "once" && !gotAnything && !failed) voiceProblem(t.heardNothing, "ended-without-result");
     renderVoiceButtons();
     // Safari ends continuous recognition every so often; pick it up again while hands-free is on.
-    if (voice.handsFree && !voice.busy) setTimeout(resumeHandsFree, 300);
+    if (voice.handsFree) setTimeout(resumeHandsFree, voice.retries ? RETRY_MS[Math.min(voice.retries, RETRY_MS.length) - 1] : 300);
   };
+  r.onstart = () => { if (voice.needsTap) { voice.needsTap = false; renderVoiceButtons(); } };
   try {
     r.start();
   } catch (err) {
@@ -1534,7 +1770,7 @@ function onHeard(transcript, mode) {
     else {
       voice.awaitingUntil = Date.now() + AWAIT_COMMAND_MS;
       voiceBubble(t.listening, "listening");
-      setTimeout(() => { if (voice.awaitingUntil <= Date.now() && !voice.busy) voiceBubble(""); }, AWAIT_COMMAND_MS + 100);
+      setTimeout(() => { if (voice.awaitingUntil <= Date.now() && voice.hearingUntil <= Date.now()) voiceBubble(""); }, AWAIT_COMMAND_MS + 100);
     }
   } else if (voice.awaitingUntil > Date.now()) {
     runCommand(said);
@@ -1542,7 +1778,7 @@ function onHeard(transcript, mode) {
 }
 
 function resumeHandsFree() {
-  if (voice.handsFree && !voice.recognizer && !voice.busy && document.visibilityState === "visible") listen("wake");
+  if (voice.handsFree && !voice.needsTap && !voice.recognizer && !voice.speaking && document.visibilityState === "visible") listen("wake");
 }
 
 function saveHandsFree() {
@@ -1558,6 +1794,9 @@ function formatKronor(ore) {
 function describeAction(action) {
   if (action.type === "undo") return `${t.undone}: ${action.what}`;
   if (action.type === "list_items") return `${action.items.join(", ")} → ${action.list}`;
+  if (action.type === "day_plan") return `${dayName(action.date)}: ${action.lines.join(", ")}`;
+  if (action.type === "dinner_change") return `${dinnerDay(action.date)}: ${action.title} → ${t.dinner}`;
+  if (action.type === "dinner_show") return `${t.dinner}: ${action.title}`;
   if (action.type === "event") {
     const first = parseWhen(action.start, action.allDay);
     let when = fmt.shortDate.format(first);
@@ -1571,7 +1810,7 @@ function describeAction(action) {
 
 // ---- weather and answers in a card ----
 
-const ADDING = ["list_items", "event", "expense", "undo"];
+const ADDING = ["list_items", "event", "expense", "undo", "day_plan", "dinner_change"];
 const WEATHER_SV = [
   [[0], "klart"], [[1], "mestadels klart"], [[2], "halvklart"], [[3], "mulet"], [[45, 48], "dimma"],
   [[51, 53, 55, 56, 57], "duggregn"], [[61, 63, 65, 66, 67], "regn"], [[80, 81, 82], "regnskurar"],
@@ -1598,6 +1837,10 @@ async function showAnswer(action) {
   if (action.type === "answer") {
     showSheet(action.title || t.voice, h("div", { class: "answer-text" }, action.text));
     return action.spoken;
+  }
+  if (action.type === "dinner_show") {
+    openDinner(action);
+    return `${svDay(action.date)} blir det ${lowerFirst(action.title)}.`;
   }
   if (!state.weather) await loadWeather();
   const data = state.weather;
@@ -1642,7 +1885,20 @@ function svKronor(ore) {
   return `${new Intl.NumberFormat("sv-SE").format(kr)} kronor`;
 }
 
+const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+const dayName = (date) => { const name = dinnerDay(date); return name === t.tonight ? t.today : name; };
+
+function svDay(date, tonight = "Ikväll") {
+  const day = parseWhen(date, true);
+  const days = Math.round((day - startOfDay(new Date())) / 86_400_000);
+  if (days === 0) return tonight;
+  if (days === 1) return "Imorgon";
+  return days < 7 ? `På ${new Intl.DateTimeFormat("sv-SE", { weekday: "long" }).format(day)}` : `Den ${SV_DAY.format(day)}`;
+}
+
 function spokenAnswer(action) {
+  if (action.type === "day_plan") return `${svDay(action.date, "Idag")}: ${svList(action.lines)}.`;
+  if (action.type === "dinner_change") return `${svDay(action.date)} blir det ${lowerFirst(action.title)}.`;
   if (action.type === "undo") return action.what ? `Okej, jag har ångrat ${action.what}.` : "Okej, det är ångrat.";
   if (action.type === "list_items") {
     const verb = action.items.length > 1 ? "är tillagda" : "är tillagt";
@@ -1694,49 +1950,109 @@ function say(text) {
   });
 }
 
-async function runCommand(text) {
+function runCommand(text) {
   voice.awaitingUntil = 0;
-  if (!text) {
+  voice.hearingUntil = 0;
+  stopListening(); // starts afresh below, so the same words aren't heard twice
+  if (text) {
+    voiceBubble("");
+    voice.jobs.push({ text, state: "waiting" });
+    renderJobs();
+    runJobs();
+  } else {
     voiceBubble(t.heardNothing, "error");
     setTimeout(() => voiceBubble(""), 2500);
-    return;
   }
+  setTimeout(resumeHandsFree, 200);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const beingSpokenTo = () => voice.mode === "once" || Math.max(voice.awaitingUntil, voice.hearingUntil) > Date.now();
+
+async function runJobs() {
+  if (voice.busy) return; // already at it; the new one is picked up in turn
   voice.busy = true;
-  const resume = voice.handsFree;
-  stopListening(); // so the answer read aloud isn't heard as a new command
-  voiceBubble(`“${text}” · ${t.thinking}`, "thinking");
+  let spoken = [];
+  try {
+    for (;;) {
+      const job = voice.jobs.find((j) => j.state === "waiting");
+      if (job) {
+        spoken.push(...await runJob(job));
+      } else if (!spoken.length) {
+        break;
+      } else if (beingSpokenTo()) {
+        await sleep(200);
+      } else {
+        const added = spoken.some((line) => line.added);
+        const text = [added && "Visst!", ...spoken.map((line) => line.text)].filter(Boolean).join(" ");
+        spoken = [];
+        voice.speaking = true;
+        stopListening();
+        await say(text);
+        await sleep(200);
+        voice.speaking = false;
+        resumeHandsFree();
+      }
+    }
+  } finally {
+    voice.busy = false;
+    voice.speaking = false;
+    resumeHandsFree();
+  }
+}
+
+// Run one command; returns what to read out.
+async function runJob(job) {
+  job.state = "working";
+  renderJobs();
+  const spoken = [];
   try {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const result = await api("/api/assistant", { method: "POST", body: JSON.stringify({ text, timezone }), timeout: 60_000 });
-    voiceBubble("");
+    const result = await api("/api/assistant", { method: "POST", body: JSON.stringify({ text: job.text, timezone }), timeout: 60_000 });
     const added = result.done.filter((a) => ADDING.includes(a.type));
     const shown = result.done.filter((a) => !ADDING.includes(a.type));
-    const lines = added.map(describeAction);
     // A long text reply is an answer the model forgot to put in a card; show it as one.
     const replyInCard = !result.done.length && (result.reply || "").length > 120;
     if (replyInCard) showSheet(t.answered, h("div", { class: "answer-text" }, result.reply));
-    const message = [...lines, ...result.failed, result.done.length || replyInCard ? "" : result.reply].filter(Boolean).join(" · ");
-    const undo = result.undoable ? { label: t.undo, run: () => undoVoice(result.log_id) } : null;
-    if (message || (!shown.length && !replyInCard)) toast(message || t.heardNothing, undo);
-    const touched = result.touched || [];
-    if (touched.includes("list_items")) loadLists();
-    if (touched.includes("event")) loadCalendar();
-    if (touched.includes("expense")) loadAccounts();
-    const spoken = [];
-    if (added.some((a) => a.type !== "undo")) spoken.push("Visst!");
-    spoken.push(...added.map(spokenAnswer));
-    for (const action of shown) spoken.push(await showAnswer(action));
-    spoken.push(...result.failed);
-    if (!result.done.length) spoken.push(result.reply || "Jag förstod inte riktigt.");
-    await say(spoken.filter(Boolean).join(" ")); // hands-free listens again only after this, so it doesn't hear itself
+    job.result = [...added.map(describeAction), ...result.failed, result.done.length || replyInCard ? "" : result.reply].filter(Boolean).join(" · ");
+    job.state = result.failed.length || !result.done.length ? "unclear" : "done";
+    if (result.undoable) job.undo = () => undoVoice(result.log_id);
+    refreshTouched(result.touched || []);
+    spoken.push(...added.map((a) => ({ text: spokenAnswer(a), added: a.type !== "undo" })));
+    for (const action of shown) spoken.push({ text: await showAnswer(action) });
+    spoken.push(...result.failed.map((text) => ({ text })));
+    if (!result.done.length && !result.failed.length) spoken.push({ text: result.reply || "Jag förstod inte riktigt." });
   } catch (err) {
-    voiceBubble(err.message || t.saveFailed, "error");
-    setTimeout(() => voiceBubble(""), 5000);
-    await say(err.message);
-  } finally {
-    voice.busy = false;
-    if (resume) setTimeout(resumeHandsFree, 500);
+    job.state = "unclear";
+    job.result = err.message || t.saveFailed;
+    spoken.push({ text: "Det gick inte. Försök igen." });
   }
+  renderJobs();
+  setTimeout(() => dropJob(job), job.state === "done" ? 10_000 : 14_000);
+  return spoken;
+}
+
+function dropJob(job) {
+  voice.jobs = voice.jobs.filter((j) => j !== job);
+  renderJobs();
+}
+
+const JOB_ICONS = { waiting: "…", working: "", done: "✓", unclear: "?" };
+
+function renderJobs() {
+  $("voice-jobs").replaceChildren(...voice.jobs.map((job) => h("li", { class: `voice-job ${job.state}` },
+    h("span", { class: "job-icon", "aria-hidden": "true" }, JOB_ICONS[job.state]),
+    h("span", { class: "job-text" }, h("span", { class: "job-said" }, `“${job.text}”`),
+      h("span", { class: "job-result" }, job.result || (job.state === "waiting" ? t.queued : job.state === "working" ? t.thinking : ""))),
+    job.undo && h("button", { type: "button", onclick: () => { dropJob(job); job.undo(); } }, t.undo))));
+}
+
+function refreshTouched(touched) {
+  if (touched.includes("list_items")) loadLists();
+  if (touched.includes("event")) loadCalendar();
+  if (touched.includes("expense")) loadAccounts();
+  if (touched.includes("day_plan")) loadPlan();
+  if (touched.includes("dinner_change")) loadDinners();
 }
 
 async function undoVoice(logId) {
@@ -1746,9 +2062,7 @@ async function undoVoice(logId) {
   } catch (err) {
     toast(err.message || t.saveFailed);
   }
-  loadLists();
-  loadCalendar();
-  loadAccounts();
+  refreshTouched(["list_items", "event", "expense", "day_plan", "dinner_change"]);
 }
 
 // ---- the log of voice commands ----
@@ -1799,22 +2113,22 @@ function setUpVoice() {
   SOUNDS_LIKE_ASCA = plain(name) === "asca";
   $("hands-free").textContent = name;
   $("hands-free").setAttribute("aria-label", t.handsFree(name));
-  $("vs-close").addEventListener("click", () => { closeSheet(); speechSynthesis.cancel(); });
   $("voice-log").addEventListener("click", showVoiceLog);
-  $("voice-sheet").addEventListener("click", (event) => { if (event.target === $("voice-sheet")) closeSheet(); });
   $("voice").hidden = false;
   $("mic").addEventListener("click", () => {
     unlockSpeech();
-    if (voice.mode === "once") stopListening();
-    else listen("once");
+    if (voice.speaking) speechSynthesis.cancel(); // it was reading something out: listen instead
+    if (voice.mode === "once") { stopListening(); resumeHandsFree(); } else listen("once");
   });
   $("hands-free").addEventListener("click", () => {
     unlockSpeech();
-    voice.handsFree = !voice.handsFree;
+    voice.handsFree = !voice.handsFree || voice.needsTap; // a tap to start it again isn't a tap to turn it off
+    voice.needsTap = false;
+    voice.retries = 0;
     saveHandsFree();
     if (voice.handsFree) {
       voiceBubble(t.sayName(state.config.assistant.name), "listening");
-      setTimeout(() => { if (!voice.busy && voice.awaitingUntil <= Date.now()) voiceBubble(""); }, 3000);
+      setTimeout(() => { if (!beingSpokenTo()) voiceBubble(""); }, 3000);
       listen("wake");
     } else {
       stopListening();
@@ -1824,7 +2138,13 @@ function setUpVoice() {
   renderVoiceButtons();
   // Safari may need a tap before it listens again after a reload; the first tap anywhere resumes.
   resumeHandsFree();
-  document.addEventListener("pointerdown", () => { if (voice.handsFree && !voice.recognizer) resumeHandsFree(); }, { passive: true });
+  // (On "click": Safari doesn't count the start of a touch as a tap.)
+  document.addEventListener("click", (event) => {
+    if (!voice.handsFree || voice.recognizer || event.target.closest("#voice")) return;
+    voice.needsTap = false;
+    voice.retries = 0;
+    resumeHandsFree();
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") resumeHandsFree();
     else stopListening();
@@ -1883,6 +2203,8 @@ function loadAll() {
   loadAccounts();
   loadTrips();
   loadSpotify();
+  loadPlan();
+  loadDinners();
 }
 
 function every(ms, fn) {
@@ -1915,6 +2237,9 @@ async function init() {
     $("apps-link").hidden = false;
   }
   setUpVoice();
+  $("vs-close").addEventListener("click", () => { closeSheet(); if ("speechSynthesis" in window) speechSynthesis.cancel(); });
+  $("voice-sheet").addEventListener("click", (event) => { if (event.target === $("voice-sheet")) closeSheet(); });
+  $("plan-more").addEventListener("click", openPlan);
   if (state.config.financesUrl) {
     $("finances-link").href = state.config.financesUrl;
     $("finances-link").hidden = false;
@@ -1957,6 +2282,8 @@ async function init() {
   every(REFRESH.accounts, loadAccounts);
   every(REFRESH.trips, loadTrips);
   every(REFRESH.spotify, loadSpotify);
+  every(REFRESH.plan, loadPlan);
+  every(REFRESH.dinners, loadDinners);
   every(REFRESH.version, checkVersion);
   checkVersion();
   $("sp-play").addEventListener("click", () => spotifyAction("toggle"));
