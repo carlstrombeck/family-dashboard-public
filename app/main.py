@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import accounts, demo, gcal, weather
+from . import accounts, demo, gcal, trips, weather
 from .assistant import Assistant, AssistantError
 from .voicelog import VoiceLog, describe_sv, is_undo, public
 from .auth import REFRESH_AFTER, SESSION_COOKIE, SESSION_DAYS, Members, make_session, read_session, session_key
@@ -303,6 +303,15 @@ def create_app(
 
         result = cache.get_or_set(("events", start, end), 120, lambda: with_google(load))
         return {**result, "canAdd": google.can_add_events}
+
+    @app.get("/api/trips")
+    def upcoming_trips():
+        if settings.demo:
+            return demo.trips()
+        now = datetime.now().astimezone()
+        home = settings.trips_home or settings.weather_place
+        flights = cache.get_or_set("flights", 1800, lambda: with_google(lambda s: trips.fetch_flights(s, now)))
+        return {"trips": trips.group_trips(flights, home, now)}
 
     def forget_events() -> None:
         cache.discard(lambda key: isinstance(key, tuple) and key[0] == "events")

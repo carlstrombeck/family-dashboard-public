@@ -315,6 +315,16 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .lists .panel { flex: 1 1 0; }
 .side .lists { flex: 1 1 0; }
 .side .accounts { flex: none; }
+.side .trips { flex: none; }
+.trip { padding: 6px 0 8px; border-top: 1px solid var(--line); }
+.trip:first-child { border-top: 0; }
+.trip-top { display: flex; align-items: baseline; gap: 10px; }
+.trip-place { font-size: 19px; font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+.trip-when { margin-left: auto; white-space: nowrap; font-size: 14px; font-weight: 650; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; }
+.trip.away .trip-when { color: #fff; background: var(--accent); }
+.trip-detail { font-size: 14px; color: var(--muted); margin-top: 2px; display: flex; flex-wrap: wrap; gap: 0 10px; }
+.trip-flights { margin-left: auto; font-variant-numeric: tabular-nums; }
 .side .countdown { flex: none; padding: 14px 20px 16px; }
 .cd-label { font-size: 16px; font-weight: 650; color: var(--accent); margin-bottom: 6px; }
 .cd-time { display: flex; gap: 14px; align-items: baseline; }

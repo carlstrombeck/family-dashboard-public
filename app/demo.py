@@ -230,3 +230,14 @@ def accounts() -> dict:
          "toReview": len(_waiting), "reviewers": []},
         {"name": "EuroBonus", "value": 146553, "unit": "points", "detail": "Silver", "updated": date.today().isoformat()},
     ]}
+
+
+def trips() -> dict:
+    today = date.today()
+    at = lambda days, hh, mm: datetime.combine(today + timedelta(days=days), time(hh, mm)).astimezone().isoformat()
+    return {"trips": [
+        {"destination": "Göteborg", "start": at(1, 14, 35), "end": at(8, 17, 10), "stops": ["Göteborg"],
+         "flights": ["SK 161", "SK 158"]},
+        {"destination": "Faro", "start": at(10, 6, 10), "end": at(17, 16, 0), "stops": ["Faro"],
+         "flights": ["SK 2847", "SK 2848"]},
+    ]}

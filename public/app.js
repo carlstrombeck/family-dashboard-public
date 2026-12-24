@@ -5,7 +5,7 @@ const WEEK_MIN_HOURS = 6; // the week view never zooms in closer than this
 const WEEK_DEFAULT_HOURS = [8, 18]; // when the week has no timed events
 const VIEW_KEY = "calendarView";
 const BACK_TO_TODAY_MS = 2 * 60_000; // a browsed week returns to today after two minutes untouched
-const REFRESH = { calendar: 5 * 60_000, lists: 30_000, weather: 15 * 60_000, accounts: 30 * 60_000 };
+const REFRESH = { calendar: 5 * 60_000, lists: 30_000, weather: 15 * 60_000, accounts: 30 * 60_000, trips: 30 * 60_000 };
 const TOMORROW_WEATHER_FROM = 20; // from 20:00 the header shows tomorrow's weather
 const REQUEST_TIMEOUT = 20_000;
 const LINGER_MS = 4_000; // a ticked item stays in place briefly so a wrong tap is easy to undo
@@ -24,6 +24,8 @@ const STRINGS = {
     keepMissing: "Google Keep isn't set up yet.", lists: "Lists",
     noSharedNotes: "No Keep notes are shared with the family yet.",
     cdUnits: ["days", "hours", "min", "sec"], cdDone: "Today!",
+    trips: "Upcoming trips", tripNow: "Away now", tripIn: (n) => (n === 0 ? "Today" : n === 1 ? "Tomorrow" : `In ${n} days`),
+    nights: (n) => `${n} night${n === 1 ? "" : "s"}`, noReturn: "no flight home yet",
     cdSince: (n, pct) => `${n} days done · ${pct} %`,
     accounts: "Points & balances", finances: "Family finances", points: "points", updatedOn: (d) => `updated ${d}`,
     owes: (debtor, creditor) => `${debtor} owes ${creditor}`, settled: "All square",
@@ -56,6 +58,8 @@ const STRINGS = {
     keepMissing: "Google Keep är inte inställt än.", lists: "Listor",
     noSharedNotes: "Inga Keep-anteckningar är delade med familjen än.",
     cdUnits: ["dagar", "tim", "min", "sek"], cdDone: "Idag!",
+    trips: "Kommande resor", tripNow: "Borta nu", tripIn: (n) => (n === 0 ? "Idag" : n === 1 ? "Imorgon" : `Om ${n} dagar`),
+    nights: (n) => `${n} ${n === 1 ? "natt" : "nätter"}`, noReturn: "inget hemflyg än",
     cdSince: (n, pct) => `${n} dagar gått · ${pct} %`,
     accounts: "Poäng & saldon", finances: "Familjens ekonomi", points: "poäng", updatedOn: (d) => `uppdaterad ${d}`,
     owes: (debtor, creditor) => `${debtor} är skyldig ${creditor}`, settled: "Kvitt",
@@ -766,6 +770,50 @@ function renderWeather() {
   el.hidden = false;
 }
 
+// ---------- upcoming trips ----------
+// From the flights Gmail puts in the calendar: out from home starts a trip, the flight home ends it.
+
+// Gmail names places in the account's language; a few common ones, in Swedish.
+const PLACES_SV = { Gothenburg: "Göteborg", Copenhagen: "Köpenhamn", Lisbon: "Lissabon", Rome: "Rom",
+  Athens: "Aten", Brussels: "Bryssel", Munich: "München", Vienna: "Wien", Prague: "Prag", Warsaw: "Warszawa",
+  Nice: "Nice", Malaga: "Málaga", Seville: "Sevilla", Venice: "Venedig", Florence: "Florens", Milan: "Milano",
+  Geneva: "Genève", Zurich: "Zürich", Helsinki: "Helsingfors", Reykjavik: "Reykjavik", "New York": "New York" };
+
+async function loadTrips() {
+  try {
+    state.trips = (await api("/api/trips")).trips;
+  } catch {
+    return; // keep what's showing
+  }
+  renderTrips();
+}
+
+function renderTrips() {
+  const trips = state.trips || [];
+  $("trips-panel").hidden = !trips.length;
+  fitSide();
+  if (!trips.length) return;
+  const sv = document.documentElement.lang === "sv";
+  const place = (name) => name.split(" → ").map((p) => (sv && PLACES_SV[p]) || p).join(" → ");
+  const today = startOfDay(new Date());
+  $("trips").replaceChildren(...trips.map((trip) => {
+    const start = new Date(trip.start);
+    const end = trip.end && new Date(trip.end);
+    const away = start <= new Date();
+    const days = Math.round((startOfDay(start) - today) / 86_400_000);
+    const nights = end ? Math.round((startOfDay(end) - startOfDay(start)) / 86_400_000) : null;
+    const when = [
+      end ? `${fmt.shortDate.format(start)} – ${fmt.shortDate.format(end)}` : fmt.shortDate.format(start),
+      end ? t.nights(nights) : t.noReturn,
+    ].join(" · ");
+    return h("div", { class: `trip${away ? " away" : ""}` },
+      h("div", { class: "trip-top" },
+        h("span", { class: "trip-place" }, h("span", { "aria-hidden": "true" }, "✈︎ "), place(trip.destination)),
+        h("span", { class: "trip-when" }, away ? t.tripNow : t.tripIn(days))),
+      h("div", { class: "trip-detail" }, when, h("span", { class: "trip-flights" }, trip.flights.join(" · "))));
+  }));
+}
+
 // ---------- points & balances ----------
 
 async function loadAccounts() {
@@ -1040,7 +1088,8 @@ function listPanel(key) {
 
 // The right-hand column holds the balances (and the finances link) and the second half of the lists.
 function fitSide() {
-  const empty = $("accounts-panel").hidden && $("countdown-panel").hidden && !$("more-lists").childElementCount;
+  const empty = $("accounts-panel").hidden && $("countdown-panel").hidden && $("trips-panel").hidden
+    && !$("more-lists").childElementCount;
   $("side").hidden = empty;
   document.body.classList.toggle("no-side", empty);
 }
@@ -1672,6 +1721,7 @@ function loadAll() {
   loadLists();
   loadWeather();
   loadAccounts();
+  loadTrips();
 }
 
 function every(ms, fn) {
@@ -1740,6 +1790,7 @@ async function init() {
   every(REFRESH.lists, loadLists);
   every(REFRESH.weather, loadWeather);
   every(REFRESH.accounts, loadAccounts);
+  every(REFRESH.trips, loadTrips);
 }
 
 init();
