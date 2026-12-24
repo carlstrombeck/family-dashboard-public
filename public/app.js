@@ -1933,13 +1933,18 @@ const NOTHING_HEARD_MS = 8000; // tap-to-talk gives up if Safari sends nothing a
 const PAUSE_ENDS_MS = 2000; // Safari doesn't always mark a sentence final; a pause ends it
 
 const RETRY_MS = [1000, 3000, 10_000, 30_000]; // when the microphone can't be opened, try again ever more slowly
+const MORE_MS = 5000; // "lägg till…": this long for the rest of the sentence
+const ANSWER_MS = 10_000; // after a question back, the next sentence is the answer
+const ANSWERED_WITHIN_MS = 30_000; // and this long, it's understood together with what was said before
 
 // Commands wait in a queue and run one by one, in order, while the microphone goes on listening. So
 // "ASCA, lägg till fotboll imorgon" can be followed at once by "ASCA, lägg till köttbullar". The answers
 // are read out together when the queue is empty and nobody is in the middle of a new command; only then
 // does it stop listening, so it doesn't hear itself.
 const voice = { recognizer: null, mode: null, busy: false, speaking: 0, jobs: [], awaitingUntil: 0, hearingUntil: 0,
-  handsFree: false, needsTap: false, retries: 0, hushedAt: 0, hushes: 0 };
+  handsFree: false, needsTap: false, retries: 0, deafSince: 0, hushedAt: 0, hushes: 0,
+  begun: null, // {text, timer}: a sentence that isn't finished
+  asked: null }; // {turns: [{said, asked}], at}: what was said before, and the question back
 // What this page can show or do by itself; older pages aren't offered it.
 const CAN = ["tick", "look_up", "timer", "screen", "sort", "shop", "remind"];
 
@@ -1950,11 +1955,14 @@ function voiceBubble(text, kind = "") {
   el.hidden = !text;
 }
 
+// Hands-free is on, but the microphone can't be opened. A tap often helps in Safari.
+const isDeaf = () => voice.handsFree && (voice.needsTap || voice.retries > 1);
+
 function renderVoiceButtons() {
   $("mic").classList.toggle("active", voice.mode === "once");
   $("hands-free").classList.toggle("active", voice.handsFree);
   $("hands-free").setAttribute("aria-pressed", String(voice.handsFree));
-  const waits = voice.handsFree && voice.needsTap;
+  const waits = isDeaf();
   $("hands-free").classList.toggle("needs-tap", waits);
   if (state.config.assistant) $("hands-free").textContent = waits ? t.tapToListen(state.config.assistant.name) : state.config.assistant.name;
 }
@@ -1970,9 +1978,18 @@ function stopListening() {
   renderVoiceButtons();
 }
 
+// The microphone is open: start afresh with quick retries, and tell the log if it was gone for long.
+function hearsAgain() {
+  if (!voice.retries) return;
+  const minutes = Math.round((Date.now() - voice.deafSince) / 60_000);
+  voice.retries = 0;
+  renderVoiceButtons();
+  if (minutes) reportVoice("", minutes);
+}
+
 // Tell the server what went wrong, so it shows up in the logs (no audio or text is sent).
-function reportVoice(problem) {
-  const body = { problem, standalone: !!(navigator.standalone || matchMedia("(display-mode: standalone)").matches) };
+function reportVoice(problem, backAfter = 0) {
+  const body = { problem, back_after: backAfter, standalone: !!(navigator.standalone || matchMedia("(display-mode: standalone)").matches) };
   api("/api/voice/report", { method: "POST", body: JSON.stringify(body) }).catch(() => {});
 }
 
@@ -1994,6 +2011,7 @@ function listen(mode) {
   let heard = ""; // the latest words not yet marked final
   let gotAnything = false;
   let failed = false;
+  let noMic = false;
   const finish = () => {
     // Use what was heard even if Safari never marked it final.
     const said = heard;
@@ -2009,7 +2027,7 @@ function listen(mode) {
   }
   r.onresult = (event) => {
     gotAnything = true;
-    voice.retries = 0;
+    hearsAgain();
     let interim = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
@@ -2029,7 +2047,8 @@ function listen(mode) {
     if (mode === "once" || voice.awaitingUntil > Date.now() || at) {
       stirred();
       voice.hearingUntil = Date.now() + PAUSE_ENDS_MS + 500; // somebody is giving a command: don't talk over it
-      voiceBubble((at ? afterWake(interim, at) : interim) || t.listening, "listening");
+      if (voice.awaitingUntil > Date.now()) voice.awaitingUntil = Math.max(voice.awaitingUntil, voice.hearingUntil); // and let them finish
+      voiceBubble((at ? afterWake(interim, at) : joined(interim)) || t.listening, "listening");
     }
   };
   r.onerror = (event) => {
@@ -2042,8 +2061,12 @@ function listen(mode) {
     } else if (mode === "once" && event.error !== "aborted") {
       voiceProblem(event.error === "no-speech" ? t.heardNothing : `${t.voiceFailed} (${event.error})`, event.error);
     } else if (event.error !== "no-speech" && event.error !== "aborted") {
-      if (!voice.retries) reportVoice(event.error); // once per spell of trouble
+      if (!voice.retries) { // once per spell of trouble
+        voice.deafSince = Date.now();
+        reportVoice(event.error);
+      }
       voice.retries++;
+      noMic = true;
     }
   };
   r.onend = () => {
@@ -2051,13 +2074,18 @@ function listen(mode) {
     clearTimeout(voice.timer);
     voice.recognizer = null;
     voice.mode = null;
+    if (!noMic) hearsAgain();
     if (heard) finish();
     else if (mode === "once" && !gotAnything && !failed) voiceProblem(t.heardNothing, "ended-without-result");
     renderVoiceButtons();
     // Safari ends continuous recognition every so often; pick it up again while hands-free is on.
     if (voice.handsFree) setTimeout(resumeHandsFree, voice.retries ? RETRY_MS[Math.min(voice.retries, RETRY_MS.length) - 1] : 300);
   };
-  r.onstart = () => { if (voice.needsTap) { voice.needsTap = false; renderVoiceButtons(); } };
+  r.onstart = () => {
+    if (voice.needsTap) { voice.needsTap = false; renderVoiceButtons(); }
+    // It starts, and may then find that there's no microphone after all.
+    setTimeout(() => { if (voice.recognizer === r && !noMic) hearsAgain(); }, 3000);
+  };
   try {
     r.start();
   } catch (err) {
@@ -2141,6 +2169,61 @@ function hushed(said, mode, final) {
   return true;
 }
 
+// A sentence that stops halfway: "lägg till…", "lägg till mjölk och…", "timer på…". People stop to think.
+const UNFINISHED = new RegExp("^(?!(?:hur|vad|när|vem|vilken|vilka|var|how|what|when|who|where) )(?:(?:kan du|snälla|hej) )*(?:"
+  + "(?:lägg|skriv|sätt|säg)(?: .*)? (?:till|upp|in)|lägg|skriv|köp|handla|bocka av|stryk|ta bort|byt|visa|göm|minimera"
+  + "|påminn(?: (?:oss|mig))?(?: (?:imorgon|ikväll|sen))?|(?:sätt |ställ |starta )?(?:en )?timer|ställ klockan"
+  + "|add|buy|remind (?:me|us)(?: to)?|set(?: a)?(?: timer)?"
+  + "|.* (?:och|eller|på|i|om|att|för|en|ett|från|klockan|and|or|to|the|for|at))$");
+const unfinished = (command) => UNFINISHED.test(command.toLowerCase().replace(/[^a-zåäöéü0-9 ]/g, " ").replace(/\s+/g, " ").trim());
+
+// The rest of a sentence that has begun, put together with it, unless it's said all over again.
+function joined(said) {
+  const begun = voice.begun ? voice.begun.text : "";
+  const first = plain(begun.split(/\s+/)[0]);
+  return !begun || plain(said.split(/\s+/)[0]) === first ? said : `${begun} ${said}`;
+}
+
+function forgetBegun() {
+  if (voice.begun) clearTimeout(voice.begun.timer);
+  voice.begun = null;
+}
+
+// Run it, or wait a little for the rest if it stops halfway. Nothing more: it's sent as it is.
+function command(text) {
+  if (!unfinished(text)) {
+    runCommand(text);
+    return;
+  }
+  if (voice.begun && voice.begun.text === text) return; // the same words once more, now final
+  forgetBegun();
+  const rest = () => {
+    if (voice.hearingUntil > Date.now()) voice.begun.timer = setTimeout(rest, 300); // in the middle of it
+    else runCommand(voice.begun.text);
+  };
+  voice.begun = { text, timer: setTimeout(rest, MORE_MS) };
+  voice.awaitingUntil = Date.now() + MORE_MS;
+  voice.hearingUntil = 0;
+  voiceBubble(`${text} …`, "listening");
+  if (!voice.recognizer) listen("wake");
+}
+
+const NEVER_MIND = /^(?:nej|nä|nej tack|nej det var inget|det var inget|inget|ingenting|inget särskilt|strunt i det|strunta i det|glöm det|skit i det|avbryt|never ?mind|nothing|cancel)$/;
+
+// After a question back, this is the answer, or nothing to do with it.
+function answered(said) {
+  const words = (text) => text.toLowerCase().replace(/[^a-zåäöéü0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const start = (text) => words(text).split(" ").slice(0, 2).join(" ");
+  if (start(said) === start(voice.asked.turns.at(-1).asked)) return; // it heard its own question
+  if (NEVER_MIND.test(words(said)) || NEVER_MIND.test(words(said).replace(/^(?:nej|nä) /, ""))) {
+    voice.asked = null;
+    voice.awaitingUntil = 0;
+    voiceBubble("");
+    return;
+  }
+  command(said);
+}
+
 function onHeard(transcript, mode) {
   const said = transcript.trim();
   if (!said || hushed(said, mode, true)) return;
@@ -2148,19 +2231,20 @@ function onHeard(transcript, mode) {
   if (wake) stirred();
   if (mode === "once") {
     stopListening();
-    runCommand(wake ? afterWake(said, wake) || beforeWake(said, wake) : said);
+    command(wake ? afterWake(said, wake) || beforeWake(said, wake) : joined(said));
     return;
   }
   if (wake) {
-    const command = afterWake(said, wake) || (byItself(beforeWake(said, wake)) ? beforeWake(said, wake) : "");
-    if (command) runCommand(command);
+    const words = afterWake(said, wake) || (byItself(beforeWake(said, wake)) ? beforeWake(said, wake) : "");
+    if (words) command(words);
     else {
       voice.awaitingUntil = Date.now() + AWAIT_COMMAND_MS;
       voiceBubble(t.listening, "listening");
       setTimeout(() => { if (voice.awaitingUntil <= Date.now() && voice.hearingUntil <= Date.now()) voiceBubble(""); }, AWAIT_COMMAND_MS + 100);
     }
   } else if (voice.awaitingUntil > Date.now()) {
-    runCommand(said);
+    if (voice.asked && !voice.begun) answered(said);
+    else command(joined(said));
   }
 }
 
@@ -2590,12 +2674,16 @@ function hush() {
 }
 
 function runCommand(text) {
+  const { asked } = voice;
+  voice.asked = null;
   voice.awaitingUntil = 0;
   voice.hearingUntil = 0;
+  forgetBegun();
   stopListening(); // starts afresh below, so the same words aren't heard twice
   if (text) {
     voiceBubble("");
-    voice.jobs.push({ text, state: "waiting", at: Date.now() });
+    const earlier = asked && Date.now() - asked.at < ANSWERED_WITHIN_MS ? asked.turns : [];
+    voice.jobs.push({ text, earlier, state: "waiting", at: Date.now() });
     renderJobs();
     runJobs();
   } else {
@@ -2612,11 +2700,13 @@ async function runJobs() {
   if (voice.busy) return; // already at it; the new one is picked up in turn
   voice.busy = true;
   let spoken = [];
+  let asked = null;
   try {
     for (;;) {
       const job = voice.jobs.find((j) => j.state === "waiting");
       if (job) {
         spoken.push(...await runJob(job));
+        asked = job.question ? [...job.earlier, { said: job.text, asked: job.question }].slice(-3) : null;
       } else if (!spoken.length) {
         break;
       } else if (beingSpokenTo()) {
@@ -2624,13 +2714,25 @@ async function runJobs() {
       } else {
         const text = join(" ", spoken.some((line) => line.changed) && "Visst!", ...spoken.map((line) => line.text));
         spoken = [];
-        await speak(text);
+        if (await speak(text) && asked && !beingSpokenTo()) awaitAnswer(asked);
+        asked = null;
       }
     }
   } finally {
     voice.busy = false;
     resumeHandsFree();
   }
+}
+
+// It has asked something back: the next sentence is the answer, without the wake word.
+function awaitAnswer(turns) {
+  voice.asked = { turns, at: Date.now() };
+  // Without hands-free it takes a tap on the microphone, and is understood the same way. And after a few questions in
+  // a row it was probably somebody else's conversation.
+  if (!voice.handsFree || turns.length > 2) return;
+  voice.awaitingUntil = Date.now() + ANSWER_MS;
+  voiceBubble(t.listening, "listening");
+  setTimeout(() => { if (!beingSpokenTo()) voiceBubble(""); }, ANSWER_MS + 100);
 }
 
 // Run one command; returns what to read out.
@@ -2647,7 +2749,8 @@ async function runJob(job) {
   let glances = 0; // answers that are in a card, so the line has less to say
   try {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const result = await api("/api/assistant", { method: "POST", body: JSON.stringify({ text: job.text, timezone, can: CAN }), timeout: 60_000 });
+    const result = await api("/api/assistant", { method: "POST", body: JSON.stringify({
+      text: job.text, timezone, can: CAN, ...(job.earlier.length ? { earlier: job.earlier } : {}) }), timeout: 60_000 });
     const lines = [];
     const failed = [...result.failed];
     const undos = [];
@@ -2671,7 +2774,10 @@ async function runJob(job) {
     if (result.undoable && lines.length) job.undo = () => undoVoice(result.log_id);
     refreshTouched(result.touched || []);
     spoken.push(...failed.map((text) => ({ text })));
-    if (!result.done.length && !failed.length) spoken.push({ text: result.reply || "Jag förstod inte riktigt." });
+    if (!result.done.length && !failed.length) {
+      spoken.push({ text: result.reply || "Jag förstod inte riktigt." });
+      if (/\?\s*$/.test(result.reply || "")) job.question = result.reply.trim();
+    }
   } catch (err) {
     job.state = "unclear";
     job.result = err.message || t.saveFailed;
@@ -2779,7 +2885,7 @@ function setUpVoice() {
   });
   $("hands-free").addEventListener("click", () => {
     unlockSpeech();
-    voice.handsFree = !voice.handsFree || voice.needsTap; // a tap to start it again isn't a tap to turn it off
+    voice.handsFree = !voice.handsFree || isDeaf(); // a tap to start it again isn't a tap to turn it off
     voice.needsTap = false;
     voice.retries = 0;
     saveHandsFree();

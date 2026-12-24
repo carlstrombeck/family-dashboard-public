@@ -231,6 +231,22 @@ def test_shopping_for_one_dinner_by_voice():
     assert result["done"][0]["days"] == [today().isoformat()] and result["done"][0]["items"]
 
 
+def test_an_answer_goes_along_with_its_question():
+    c, fake = app_with(tool("add_list_items", list="Shopping", items=["Saft"]))
+    earlier = [{"said": "lägg till", "asked": "Vad vill du lägga till?"}]
+    r = c.post("/api/assistant", json={"text": "saft", "earlier": earlier}).json()
+    assert r["done"][0]["items"] == ["Saft"]
+    first, question, answer = fake.requests[-1]["messages"]
+    assert first["role"] == "user" and first["content"].endswith("\n\nCommand: lägg till") and json.loads(first["content"].split("\n\n")[0])
+    assert question == {"role": "assistant", "content": "Vad vill du lägga till?"}
+    assert answer["role"] == "user" and answer["content"].startswith("saft\n\n")
+    # What isn't a question and what led to it is left out, and only the last few are kept.
+    c.post("/api/assistant", json={"text": "saft", "earlier": [{"said": "lägg till"}, {"asked": "Va?"}]})
+    assert len(fake.requests[-1]["messages"]) == 1
+    c.post("/api/assistant", json={"text": "saft", "earlier": earlier * 9})
+    assert len(fake.requests[-1]["messages"]) == 7
+
+
 def test_the_planned_dinners_go_along_with_a_command():
     c, fake = app_with(tool("add_dinner_ingredients", day="today"))
     sent = lambda: json.loads(fake.requests[-1]["messages"][0]["content"].split("\n\nCommand:")[0])  # noqa: E731

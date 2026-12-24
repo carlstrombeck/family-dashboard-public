@@ -248,7 +248,8 @@ All settings are environment variables: Vercel's project settings, or `.env` wit
 With `ANTHROPIC_API_KEY` set, the header gets a microphone and a wake-word switch labelled with `ASSISTANT_NAME` (default **ASCA**). Get the key at [platform.claude.com](https://platform.claude.com); API use is billed separately from a Claude subscription, and each command costs a fraction of a cent.
 
 - **Mic:** tap it and say the command.
-- **Wake word:** hands-free while the screen is on. Start a sentence with "ASCA", or say "ASCA", wait for the bubble, then the command. Each screen remembers the switch.
+- **Wake word:** hands-free while the screen is on. Start a sentence with "ASCA", or say "ASCA", wait for the bubble, then the command. Each screen remembers the switch. When it can't get hold of the microphone, the switch says "Tap for ASCA".
+- **Pauses and questions:** after "ASCA, lägg till…" it waits five seconds for the rest. If it asks something back, just answer; no wake word needed for the next ten seconds, and "strunt i det" ends it.
 
 What it understands (Swedish first, English works too):
 
@@ -276,7 +277,7 @@ What it understands (Swedish first, English works too):
 
 It answers aloud in Swedish ("Visst! Mjölk och kaffe är tillagda i Inköp."), and the toast has an **Undo**. The clock button next to the mic shows the last 50 commands, each with **Undo**; the log is kept in the store (`voice_log`), so every device shares it. Answers come from Claude's own knowledge; it doesn't search the web.
 
-How it works: the browser's speech recognition (`sv-SE`) turns speech into text. `POST /api/assistant` sends that sentence, today's date and time, the names of the shown lists, the writable calendars and the two people in `SPLIT_PEOPLE`, and the planned dinners to Claude (`claude-haiku-4-5`), which answers with tool calls. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra", "god morgon", "vad kan du?" and similar phrases are handled without Claude. What's on the lists, in the calendars and in Split isn't sent to Anthropic: what you ask about is looked up on the server and goes straight to the screen, and it isn't kept in the log. Timers run on the screen itself.
+How it works: the browser's speech recognition (`sv-SE`) turns speech into text. `POST /api/assistant` sends that sentence, today's date and time, the names of the shown lists, the writable calendars and the two people in `SPLIT_PEOPLE`, and the planned dinners to Claude (`claude-haiku-4-5`), which answers with tool calls. When it asked something back, its question and what was said before go along with the answer. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra", "god morgon", "vad kan du?" and similar phrases are handled without Claude. What's on the lists, in the calendars and in Split isn't sent to Anthropic: what you ask about is looked up on the server and goes straight to the screen, and it isn't kept in the log. Timers run on the screen itself.
 
 On an iPad, speech recognition needs Dictation switched on in iPadOS settings, and it can be unreliable in a Home Screen web app; if the mic stays on "Listening…", the reason is sent to the server log.
 

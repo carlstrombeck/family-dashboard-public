@@ -896,7 +896,9 @@ def create_app(
 
     @app.post("/api/assistant")
     def run_assistant(request: Request, text: str = Body(..., embed=True),
-                      timezone: str = Body("Europe/Stockholm", embed=True), can: list[str] = Body([], embed=True)):
+                      timezone: str = Body("Europe/Stockholm", embed=True), can: list[str] = Body([], embed=True),
+                      earlier: list[dict[str, str]] = Body([], embed=True)):
+        """earlier: what was said just before, and what it asked back: [{"said": …, "asked": …}]."""
         if assistant is None:
             raise ApiError(404, "assistant_off", "Set ANTHROPIC_API_KEY to use voice commands.")
         try:
@@ -917,7 +919,7 @@ def create_app(
         offers = {name for name, on in (("weather", settings.demo or settings.weather_configured), ("day_plan", day_plan),
                                         ("dinner", dinners)) if on} | (ON_THE_PAGE & set(can))
         try:
-            plan = assistant.plan(text, *names, zone, datetime.now(zone), offers, dishes)
+            plan = assistant.plan(text, *names, zone, datetime.now(zone), offers, dishes, earlier)
         except AssistantError as exc:  # logged too, so a failed command shows up in the voice log
             return finish_command(request, text, zone, [], [str(exc)], "")
         planned = time.monotonic()
@@ -947,14 +949,18 @@ def create_app(
         return {"ok": True, "what": result["what"], "on_page": result["on_page"]}
 
     @app.post("/api/voice/report")
-    def voice_report(request: Request, problem: str = Body("", embed=True), standalone: bool = Body(False, embed=True)):
-        """Speech recognition runs in Safari; this puts its failures in the server log and the voice log."""
-        log.warning("Voice problem on the iPad: %s (home screen app: %s, %s)",
-                    problem[:80], standalone, request.headers.get("user-agent", "")[:160])
+    def voice_report(request: Request, problem: str = Body("", embed=True), standalone: bool = Body(False, embed=True),
+                     back_after: int = Body(0, embed=True)):
+        """Speech recognition runs in the browser; this puts its failures in the server log and the voice log.
+        back_after: the microphone works again, after so many minutes without."""
+        what = f"Mikrofonen fungerar igen efter {min(back_after, 9999)} min" if back_after > 0 else (
+            f"Taligenkänningen misslyckades ({problem[:80] or 'okänt fel'})")
+        log.warning("Voice problem on the screen: %s (home screen app: %s, %s)",
+                    what if back_after > 0 else problem[:80], standalone, request.headers.get("user-agent", "")[:160])
         voice_log.add({
             "at": datetime.now(ZoneInfo("Europe/Stockholm")).isoformat(timespec="seconds"),
             "who": request.state.user[0], "text": "", "done": [],
-            "failed": [f"Taligenkänningen misslyckades ({problem[:80] or 'okänt fel'})"], "reply": "", "undo": [],
+            "failed": [what], "reply": "", "undo": [],
         })
         return {"ok": True}
 

@@ -195,6 +195,32 @@
     {"id": "unclear-half-command", "tags": ["unclear"], "text": "lägg till",
      "expect": {"reply": true}},
     {"id": "unclear-wake-word-only", "tags": ["unclear", "speech"], "text": "ASCA",
-     "expect": {"reply": true}}
+     "expect": {"reply": true}},
+
+    {"id": "back-what-to-add", "tags": ["back"], "text": "saft",
+     "earlier": [{"said": "lägg till", "asked": "Vad vill du lägga till? En utgift, en händelse, något på inköpslistan, eller något annat?"}],
+     "expect": {"actions": [{"type": "list_items", "list_id": "1Aq9xKp3Tz", "item_keywords": ["saft"], "item_count": 1}]}},
+    {"id": "back-what-to-add-and-where", "tags": ["back"], "text": "mjölk och bröd på inköpslistan",
+     "earlier": [{"said": "lägg till", "asked": "Vad vill du lägga till?"}],
+     "expect": {"actions": [{"type": "list_items", "list_id": "1Aq9xKp3Tz", "item_keywords": ["mjölk", "bröd"], "item_count": 2}]}},
+    {"id": "back-who-paid", "tags": ["back", "expense"], "text": "Alex",
+     "earlier": [{"said": "lägg till utgift 300 kronor för pizza", "asked": "Vem betalade för pizzan, Alex eller Sam?"}],
+     "expect": {"actions": [{"type": "expense", "amount": 30000, "paid_by": "alex", "date": "2026-10-14"}]}},
+    {"id": "back-who-picks-up", "tags": ["back", "plan"], "text": "det är Sam",
+     "earlier": [{"said": "jag hämtar imorgon", "asked": "Vem är det som hämtar, Alex eller Sam?"}],
+     "expect": {"actions": [{"type": "day_plan", "date": "2026-10-15", "changes": {"pickup": "sam"}}]}},
+    {"id": "back-which-day", "tags": ["back", "event", "dates"], "text": "på fredag klockan tre",
+     "earlier": [{"said": "lägg in tandläkaren i kalendern", "asked": "Vilken dag är tandläkaren?"}],
+     "expect": {"actions": [{"type": "event", "allDay": false, "title_keywords": ["tandläkar"], "start": "2026-10-16T15:00:00+02:00"}]}},
+    {"id": "back-two-questions", "tags": ["back", "expense"], "text": "Sam",
+     "earlier": [{"said": "lägg till en utgift", "asked": "Vad gäller utgiften och hur mycket kostade det?"},
+                 {"said": "parkering 80 kronor", "asked": "Vem betalade parkeringen?"}],
+     "expect": {"actions": [{"type": "expense", "amount": 8000, "paid_by": "sam", "date": "2026-10-14"}]}},
+    {"id": "back-something-else", "tags": ["back"], "text": "lägg till mjölk på inköpslistan",
+     "earlier": [{"said": "lägg till utgift 300 kronor för pizza", "asked": "Vem betalade för pizzan?"}],
+     "expect": {"actions": [{"type": "list_items", "list_id": "1Aq9xKp3Tz", "item_keywords": ["mjölk"], "item_count": 1}]}},
+    {"id": "back-something-else-entirely", "tags": ["back", "timer"], "text": "sätt en timer på tio minuter",
+     "earlier": [{"said": "lägg till", "asked": "Vad vill du lägga till?"}],
+     "expect": {"actions": [{"type": "timer", "action": "start", "seconds": 600}]}}
   ]
 }

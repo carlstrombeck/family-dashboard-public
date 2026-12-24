@@ -26,6 +26,7 @@ MODEL = "claude-haiku-4-5"  # the cheapest model; plenty for one short command
 MAX_TEXT = 500
 MAX_ITEMS = 20
 MAX_ANSWER = 4000
+MAX_EARLIER = 3  # questions back and forth
 CATEGORIES = ("food", "home", "kids", "travel", "other")
 OFFERS = frozenset({"weather", "day_plan", "dinner", "tick", "look_up", "timer", "screen", "sort", "shop", "remind"})
 REMIND_UNTIL = time(9)  # tomorrow; a reminder for later than that is more use in the calendar, on the phones
@@ -424,6 +425,21 @@ def system_prompt(name: str, aliases: Sequence[str], people: dict[str, str], off
             .replace("HEARD_AS", f" (often heard as {heard})" if heard else ""))
 
 
+def _conversation(context: str, text: str, earlier: Sequence[dict[str, str]]) -> list[dict]:
+    """One command, or the question it led to and the answer."""
+    turns = [(" ".join(str(turn.get(key) or "").split())[:MAX_TEXT] for key in ("said", "asked")) for turn in earlier[-MAX_EARLIER:]]
+    messages = []
+    for said, asked in turns:
+        if said and asked:
+            messages += [{"role": "user", "content": f"Command: {said}"}, {"role": "assistant", "content": asked}]
+    last = f"Command: {text}" if not messages else (
+        f"{text}\n\n(Said right after your question. If it answers it, do what was asked for with everything said so far, "
+        "calling the tools. If it's something else, it's a new command on its own.)")
+    messages.append({"role": "user", "content": last})
+    messages[0]["content"] = f"{context}\n\n{messages[0]['content']}"
+    return messages
+
+
 class Assistant:
     def __init__(
         self, api_key: str, client: anthropic.Anthropic | None = None, name: str = "ASCA",
@@ -443,8 +459,10 @@ class Assistant:
         self._aliases = tuple(aliases)
 
     def plan(self, text: str, lists: list[dict], calendars: list[dict], zone: ZoneInfo, now: datetime,
-             offers: Collection[str] = (), dinners: dict[str, str] | None = None) -> Plan:
-        """offers: what else the dashboard can do right now, of OFFERS. dinners: the dishes planned, by date."""
+             offers: Collection[str] = (), dinners: dict[str, str] | None = None,
+             earlier: Sequence[dict[str, str]] = ()) -> Plan:
+        """offers: what else the dashboard can do right now, of OFFERS. dinners: the dishes planned, by date.
+        earlier: when text answers a question, what was "said" before and what was "asked" back, oldest first."""
         text = " ".join(text.split())[:MAX_TEXT]
         if not text:
             raise AssistantError(f"Säg något efter {self.name}.")
@@ -464,7 +482,7 @@ class Assistant:
             "max_tokens": 2048,  # room for a recipe
             "system": system_prompt(self.name, self._aliases, self._people, offers),
             "tools": _tools(lists, calendars, self._people, offers),
-            "messages": [{"role": "user", "content": f"{json.dumps(context, ensure_ascii=False)}\n\nCommand: {text}"}],
+            "messages": _conversation(json.dumps(context, ensure_ascii=False), text, earlier),
         }
         try:
             try:

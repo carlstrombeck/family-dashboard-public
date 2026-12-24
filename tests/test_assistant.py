@@ -163,6 +163,8 @@ def test_voice_problems_are_logged(caplog):
     assert "no-result-in-8s" in caplog.text and "home screen app: True" in caplog.text
     entry = c.get("/api/voice/log").json()["entries"][0]
     assert entry["text"] == "" and entry["failed"] == ["Taligenkänningen misslyckades (no-result-in-8s)"]
+    c.post("/api/voice/report", json={"problem": "", "back_after": 12})
+    assert c.get("/api/voice/log").json()["entries"][0]["failed"] == ["Mikrofonen fungerar igen efter 12 min"]
 
 
 def test_a_dropped_connection_to_claude_is_retried_once(caplog):

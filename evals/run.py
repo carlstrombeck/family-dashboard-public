@@ -45,7 +45,8 @@ def run_case(case: dict, context: dict, assistant: Assistant, repeats: int) -> d
     for _ in range(repeats):
         started = time.monotonic()
         try:
-            plan = assistant.plan(case["text"], ctx["lists"], ctx["calendars"], zone, now, OFFERS, ctx.get("dinners"))
+            plan = assistant.plan(case["text"], ctx["lists"], ctx["calendars"], zone, now, OFFERS, ctx.get("dinners"),
+                                  case.get("earlier", ()))
             ok, reasons = score(case["expect"], plan)
             runs.append({"ok": ok, "reasons": reasons, "actions": plan.actions, "reply": plan.reply,
                          "tokens": plan.tokens, "seconds": round(time.monotonic() - started, 2)})
