@@ -44,9 +44,9 @@ def test_supabase_store_headers_and_upsert(monkeypatch, key, expect_bearer):
         calls.append(("post", url, params, headers, json))
         return FakeResp(201)
 
-    monkeypatch.setattr(store_mod.requests, "get", fake_get)
     monkeypatch.setattr(store_mod.requests, "post", fake_post)
     s = SupabaseStore("https://abc.supabase.co/", key)
+    monkeypatch.setattr(s._reader, "get", fake_get)
 
     assert s.get("google_token") == {"refresh_token": "rt"}
     s.set("keep_state", {"keep_version": "7"})
@@ -65,10 +65,10 @@ def test_supabase_store_headers_and_upsert(monkeypatch, key, expect_bearer):
 
 def test_supabase_store_missing_row_and_missing_table(monkeypatch):
     s = SupabaseStore("https://abc.supabase.co", "sb_secret_abc")
-    monkeypatch.setattr(store_mod.requests, "get", lambda *a, **k: FakeResp(200, []))
+    monkeypatch.setattr(s._reader, "get", lambda *a, **k: FakeResp(200, []))
     assert s.get("google_token") is None
 
     missing = FakeResp(404, {"code": "PGRST205", "message": "Could not find the table 'public.dashboard_kv'"})
-    monkeypatch.setattr(store_mod.requests, "get", lambda *a, **k: missing)
+    monkeypatch.setattr(s._reader, "get", lambda *a, **k: missing)
     with pytest.raises(StoreError, match="supabase/migrations"):
         s.get("google_token")

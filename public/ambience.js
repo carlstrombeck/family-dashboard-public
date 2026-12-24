@@ -12,7 +12,7 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const dark = matchMedia("(prefers-color-scheme: dark)");
 
 let canvas, ctx, width = 0, height = 0, ratio = 1;
-let particles = [], bursts = [], scene = null, running = false, lastFrame = 0, flash = 0;
+let particles = [], bursts = [], scene = null, running = false, paused = false, lastFrame = 0, flash = 0;
 let ledges = [], ledgesAt = -1e9, settled = [];
 
 // ---------- what to show ----------
@@ -329,12 +329,19 @@ function resize() {
 function start() {
   const still = reduceMotion.matches;
   const idle = !particles.length && !scene.lights && !scene.fireworks && scene.weather !== "storm";
-  running = !still && !idle && !document.hidden;
+  running = !still && !idle && !document.hidden && !paused;
   if (running) requestAnimationFrame(frame);
   else if (scene) draw(performance.now(), false); // one still picture (or nothing)
 }
 
 function stop() { running = false; }
+
+// Under the dark clock at night nobody sees it.
+export function pauseAmbience(on) {
+  paused = on;
+  if (on) stop();
+  else if (scene && !running) start();
+}
 
 export function setAmbience(input) {
   const choice = choose(input);

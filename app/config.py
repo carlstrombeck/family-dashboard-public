@@ -72,6 +72,8 @@ class Settings:
     trips_calendar: str = ""
     countdown_label: str = ""
     apps_for: tuple[str, ...] = ()
+    # When the always-on screen dims to a dark clock until someone touches it: (from hour, to hour), or none.
+    night: tuple[int, int] | None = (23, 6)
     # Who eats and what to avoid, for the dinner suggestions. A setting since it's about the family.
     dinner_notes: str = ""
 
@@ -94,6 +96,18 @@ class Settings:
     @property
     def keep_configured(self) -> bool:
         return bool(self.keep_email and self.keep_master_token)
+
+
+def _hours(value: str | None, default: tuple[int, int] | None) -> tuple[int, int] | None:
+    """ "23-6" is from 23:00 to 06:00; anything else that's set, such as "off", is never."""
+    if not (value or "").strip():
+        return default
+    start, _, end = value.partition("-")
+    try:
+        hours = int(start), int(end)
+    except ValueError:
+        return None
+    return hours if hours[0] != hours[1] and all(0 <= h <= 23 for h in hours) else None
 
 
 def _float(value: str | None) -> float | None:
@@ -179,4 +193,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         trips_calendar=env.get("TRIPS_CALENDAR", "").strip(),
         countdown_label=env.get("COUNTDOWN_LABEL", "").strip(),
         dinner_notes=env.get("DINNER_NOTES", "").strip(),
+        night=_hours(env.get("NIGHT_HOURS"), defaults.night),
     )

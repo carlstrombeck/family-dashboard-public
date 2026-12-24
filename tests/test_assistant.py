@@ -130,8 +130,6 @@ def test_split_ratio_matches_the_split_app():
 
 
 def test_split_balance_counts_every_entry_past_the_1000_row_cap(monkeypatch):
-    import requests
-
     entries = [{"type": "expense", "amount": 10_000, "paid_by": "alex", "paid_to": None, "ratio_ppm": 600_000}] * 2281
     entries.append({"type": "settlement", "amount": 500_000, "paid_by": "sam", "paid_to": "alex", "ratio_ppm": None})
 
@@ -149,8 +147,9 @@ def test_split_balance_counts_every_entry_past_the_1000_row_cap(monkeypatch):
         offset = int(params["offset"])
         return Response(entries[offset:offset + min(int(params["limit"]), 1000)])
 
-    monkeypatch.setattr(requests, "get", fake_get)
-    rows = SupabaseStore("https://x.supabase.co", "sb_secret_x").split_entries("first_ratio_ppm")
+    store = SupabaseStore("https://x.supabase.co", "sb_secret_x")
+    monkeypatch.setattr(store._reader, "get", fake_get)
+    rows = store.split_entries("first_ratio_ppm")
     assert len(rows) == 2282
     # Alex paid 2281 × 100 kr and carries 60 % of it: Sam owes 40 % = 91 240 kr, minus the 5 000 kr she paid back.
     assert split_balance(rows, ("alex", "sam")) == {"owes": "sam", "to": "alex", "amount": 2281 * 4_000 - 500_000}

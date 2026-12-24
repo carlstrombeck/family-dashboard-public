@@ -1,18 +1,23 @@
 // Kitchen dashboard front end. Plain ES modules, no build step, written for Safari on iPad.
 
-import { setAmbience } from "./ambience.js";
+import { pauseAmbience, setAmbience } from "./ambience.js";
 import { h } from "./dom.js";
 import { addTile, agendaDays, arrangeSoon, isArranging, openTile, removeTile, rest, setAgendaDays, setUpTiles,
   startArranging, stepper, useLayouts } from "./layout.js";
+import { isDark, setUpNight, tickNight, wasDark } from "./night.js";
 
 const CALENDAR_DAYS = 7;
 const WEEK_MIN_HOURS = 6; // the week view never zooms in closer than this
 const WEEK_DEFAULT_HOURS = [8, 18]; // when the week has no timed events
 const VIEW_KEY = "calendarView";
 const BACK_TO_TODAY_MS = 2 * 60_000; // two minutes untouched: back to today, and opened tiles fold again
-// How often each part asks for news. The server keeps answers about as long, so this is what it costs.
-const REFRESH = { calendar: 2 * 60_000, lists: 30_000, weather: 10 * 60_000, accounts: 60_000, trips: 10 * 60_000,
-  spotify: 10_000, version: 5 * 60_000, plan: 60_000, dinners: 10 * 60_000, layout: 45_000 };
+// How often each part asks for news. A screen that's always on asks all day, and Vercel's free plan has a
+// monthly limit, so nothing asks more often than it's worth. Touching the screen after a while asks at once.
+const REFRESH = { calendar: 2 * 60_000, lists: 45_000, weather: 15 * 60_000, accounts: 2 * 60_000, trips: 30 * 60_000,
+  spotify: 15_000, dinners: 15 * 60_000, pulse: 60_000 };
+const SPOTIFY_QUIET_MS = 60_000; // nothing playing: ask this often
+const DARK_PULSE_MS = 10 * 60_000; // dark for the night: only look for a new version, this often
+const STALE_MS = 20_000; // a touch refreshes the lists and Spotify if they're older than this
 const TOMORROW_WEATHER_FROM = 20; // from 20:00 the header shows tomorrow's weather
 const REQUEST_TIMEOUT = 20_000;
 const LINGER_MS = 4_000; // a ticked item stays in place briefly so a wrong tap is easy to undo
@@ -63,7 +68,7 @@ const STRINGS = {
     dropsOff: (n) => `${n} drops off`, picksUp: (n) => `${n} picks up`, notPlanned: "Nothing chosen yet",
     arrange: "Arrange", arrangeTitle: "Arrange the tiles", arrangeHint: "Drag to move. Pull a lower edge to change the height.",
     arrangeHintNarrow: "Hold and drag to change the order.", done: "Done", resetLayout: "Reset", layoutReset: "The tiles arrange themselves again",
-    columns: "Columns", daysShown: "Days", hiddenTiles: "Hidden", foldTile: "Fold", openTile: "Open", hideTile: "Hide", fold: "Fold or open",
+    wake: "Wake the screen", columns: "Columns", daysShown: "Days", hiddenTiles: "Hidden", foldTile: "Fold", openTile: "Open", hideTile: "Hide", fold: "Fold or open",
   },
   sv: {
     calendar: "Kalender", agenda: "Schema", today: "Idag", tomorrow: "Imorgon", allDay: "Heldag",
@@ -110,7 +115,7 @@ const STRINGS = {
     dropsOff: (n) => `${n} lämnar`, picksUp: (n) => `${n} hämtar`, notPlanned: "Inget valt än",
     arrange: "Ordna", arrangeTitle: "Ordna rutorna", arrangeHint: "Dra för att flytta. Dra i nederkanten för att ändra höjden.",
     arrangeHintNarrow: "Håll och dra för att ändra ordningen.", done: "Klar", resetLayout: "Återställ", layoutReset: "Rutorna ordnar sig själva igen",
-    columns: "Kolumner", daysShown: "Dagar", hiddenTiles: "Dolda", foldTile: "Minimera", openTile: "Öppna", hideTile: "Dölj", fold: "Minimera eller öppna",
+    wake: "Väck skärmen", columns: "Kolumner", daysShown: "Dagar", hiddenTiles: "Dolda", foldTile: "Minimera", openTile: "Öppna", hideTile: "Dölj", fold: "Minimera eller öppna",
   },
 };
 
@@ -311,6 +316,7 @@ function tickClock() {
     loadCalendar();
   }
   state.dayKey = dayKey;
+  tickNight(now, state.config.night, state.lastTouch, t.wake, () => nightLines(now));
   if (Date.now() - state.lastTouch > BACK_TO_TODAY_MS) {
     if (state.wholeWeek) { state.wholeWeek = false; renderCalendar(); }
     if (state.weekOffset) showWeek(0);
@@ -329,7 +335,34 @@ function tickClock() {
   // Reload once a night so the screen never runs for weeks straight. New versions are picked up anyway
   // (checkVersion). Safari stops listening after a reload until someone taps, so with hands-free on, weekly.
   const often = voice.handsFree ? 6 * 86_400_000 : 3_600_000;
-  if (now.getHours() === 3 && Date.now() - state.loadedAt > often) location.reload();
+  if (now.getHours() === 3 && Date.now() - state.loadedAt > often) reloadIfOnline();
+}
+
+// Without a network a reload would leave the browser's error page up until somebody notices.
+async function reloadIfOnline() {
+  if (state.reloading) return;
+  state.reloading = true;
+  try {
+    await api("/api/health");
+    location.reload();
+  } catch {
+    setTimeout(() => { state.reloading = false; }, 60_000);
+  }
+}
+
+// The dark clock (night.js): the time, the date, and what the morning starts with.
+function nightLines(now) {
+  const iso = isoDay(planDay());
+  const day = (state.plan || []).find((d) => d.date === iso);
+  const drops = day && day.drop && state.config.plan[day.drop] && t.dropsOff(state.config.plan[day.drop]);
+  const first = [firstUp(iso), drops].filter(Boolean).join(" · ");
+  return [fmt.time.format(now), cap(fmt.weekdayDate.format(now)), first && `${iso === isoDay(now) ? t.today : t.tomorrow}: ${first}`];
+}
+
+// Somebody touched the screen or spoke to it.
+function stirred() {
+  state.lastTouch = Date.now();
+  if (isDark()) tickClock(); // lights up at once
 }
 
 function renderStatus() {
@@ -839,7 +872,8 @@ function renderWeather() {
 // What the connected Spotify account is playing, on which speaker, with pause and skip.
 
 async function loadSpotify() {
-  if (!state.config.spotify || document.hidden) return;
+  if (!state.config.spotify || document.hidden || isDark()) return;
+  state.spotifyAsked = Date.now();
   try {
     state.spotify = await api("/api/spotify");
     state.spotifyAt = Date.now();
@@ -973,16 +1007,20 @@ const PLAN_TURNS = 17;
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 let planWrites = Promise.resolve(); // one at a time, so two quick taps don't overwrite each other
 let planPending = 0;
+let planTaps = 0;
 
 async function loadPlan() {
   if (!state.config.plan || planPending) return;
-  let days;
+  const taps = planTaps;
   try {
-    ({ days } = await api(`/api/plan?start=${isoDay(new Date())}&days=14`));
+    showPlan((await api(`/api/plan?start=${isoDay(new Date())}&days=14`)).days, taps);
   } catch {
-    return; // keep what's showing
+    // keep what's showing
   }
-  if (planPending) return; // something was tapped meanwhile
+}
+
+function showPlan(days, taps) {
+  if (!days || planPending || taps !== planTaps) return; // something was tapped meanwhile
   state.plan = days;
   renderPlan();
 }
@@ -994,6 +1032,7 @@ function setPlan(day, field, value) {
   else day[field] = value;
   renderPlan();
   planPending++;
+  planTaps++;
   planWrites = planWrites
     .then(() => api(`/api/plan/${day.date}`, { method: "PUT", body: JSON.stringify({ field, value }) }))
     .catch(() => toast(t.saveFailed))
@@ -1032,6 +1071,14 @@ function planDay() {
   return shown;
 }
 
+// "08:00 Förskola", the next thing that day with a time.
+function firstUp(iso) {
+  const [first] = ((state.calendar && state.calendar.events) || [])
+    .filter((e) => !e.allDay && isoDay(new Date(e.start)) === iso && new Date(e.end) > new Date())
+    .sort((a, b) => new Date(a.start) - new Date(b.start));
+  return first ? `${fmt.time.format(new Date(first.start))} ${first.title || t.noTitle}` : "";
+}
+
 function renderPlan() {
   const shown = planDay();
   const iso = isoDay(shown);
@@ -1041,9 +1088,7 @@ function renderPlan() {
     const isToday = shown <= new Date();
     $("plan-title").replaceChildren(isToday ? t.today : t.tomorrow, h("span", { class: "plan-date" }, shortDay(iso).toLowerCase()));
     const chosen = planFields().some(([field]) => planValue(day, field));
-    const events = ((state.calendar && state.calendar.events) || [])
-      .filter((e) => !e.allDay && isoDay(new Date(e.start)) === iso && new Date(e.end) > new Date())
-      .sort((a, b) => new Date(a.start) - new Date(b.start));
+    const first = firstUp(iso);
     const forecast = state.weather && state.weather.days.find((d) => d.date === iso);
     $("plan").replaceChildren(
       day.free && !chosen ? h("div", { class: "plan-free" }, t.freeDay)
@@ -1051,7 +1096,7 @@ function renderPlan() {
       h("div", { class: "plan-foot" },
         forecast && h("span", {}, `${weatherIcon(forecast.code)} ${degrees(forecast.min)} – ${degrees(forecast.max)}`,
           (forecast.rainChance || 0) >= 30 && ` · ☔ ${forecast.rainChance}%`),
-        events[0] && h("span", { class: "plan-first" }, `${t.firstUp}: ${fmt.time.format(new Date(events[0].start))} ${events[0].title || t.noTitle}`)));
+        first && h("span", { class: "plan-first" }, `${t.firstUp}: ${first}`)));
   }
   if (!$("voice-sheet").hidden && document.querySelector(".plan-days")) renderPlanSheet();
   arrangeSoon();
@@ -1309,6 +1354,7 @@ const listPanels = new Map(); // key -> { panel, count, body, form }
 
 async function loadLists() {
   if (state.pendingWrites) return; // don't clobber an optimistic update
+  state.listsAsked = Date.now();
   try {
     const data = await api("/api/lists");
     if (state.pendingWrites) return;
@@ -1750,6 +1796,7 @@ function listen(mode) {
     voice.timer = setTimeout(() => { if (voice.recognizer === r) finish(); }, PAUSE_ENDS_MS);
     const at = wakeAt(interim);
     if (mode === "once" || voice.awaitingUntil > Date.now() || at) {
+      stirred();
       voice.hearingUntil = Date.now() + PAUSE_ENDS_MS + 500; // somebody is giving a command: don't talk over it
       voiceBubble((at ? afterWake(interim, at) : interim) || t.listening, "listening");
     }
@@ -1796,6 +1843,7 @@ function onHeard(transcript, mode) {
   const said = transcript.trim();
   if (!said) return;
   const wake = wakeAt(said);
+  if (wake) stirred();
   if (mode === "once") {
     stopListening();
     runCommand(wake ? afterWake(said, wake) : said);
@@ -2192,20 +2240,11 @@ function setUpVoice() {
 
 let layoutWrites = Promise.resolve(); // one at a time, in order
 let layoutPending = 0;
-
-async function loadLayout() {
-  if (layoutPending) return;
-  let saved;
-  try {
-    saved = (await api("/api/layout")).layouts;
-  } catch {
-    return; // keep what's showing
-  }
-  if (!layoutPending) useLayouts(saved);
-}
+let layoutSaves = 0;
 
 function saveLayout(kind, layout) {
   layoutPending++;
+  layoutSaves++;
   layoutWrites = layoutWrites
     .then(() => api(`/api/layout/${kind}`, { method: "PUT", body: JSON.stringify({ layout }) }))
     .catch(() => toast(t.saveFailed))
@@ -2237,17 +2276,27 @@ function placeTiles() {
   $("arrange").addEventListener("click", startArranging);
 }
 
-// ---------- new versions ----------
+// ---------- small news ----------
+
+// The small things that change now and then come in one request: the tiles' places, who does what and the version.
+async function loadPulse() {
+  if (isDark() && Date.now() - state.pulseAt < DARK_PULSE_MS) return;
+  state.pulseAt = Date.now();
+  const [taps, saves] = [planTaps, layoutSaves];
+  let news;
+  try {
+    news = await api(`/api/pulse?start=${isoDay(new Date())}`);
+  } catch {
+    return; // keep what's showing
+  }
+  if (!layoutPending && saves === layoutSaves) useLayouts(news.layouts); // unless they were moved meanwhile
+  showPlan(news.plan, taps);
+  checkVersion(news.version);
+}
+
 // When a new version of the dashboard is out, reload by itself, so nobody has to press refresh.
 // It waits until no one is in the middle of something: typing, dragging, talking to it.
-
-async function checkVersion() {
-  let version;
-  try {
-    version = (await api("/api/health")).version;
-  } catch {
-    return;
-  }
+function checkVersion(version) {
   if (!version) return;
   if (!state.version) state.version = version;
   else if (version !== state.version) state.newVersion = version;
@@ -2283,32 +2332,51 @@ async function keepAwake() {
 
 function loadAll() {
   if (state.locked) return;
-  loadLayout();
+  loadPulse();
   loadCalendar();
   loadLists();
   loadWeather();
   loadAccounts();
   loadTrips();
   loadSpotify();
-  loadPlan();
   loadDinners();
 }
 
-function every(ms, fn) {
-  setInterval(() => { if (!state.locked && document.visibilityState === "visible") fn(); }, ms);
+function every(ms, fn, inTheDark = false) {
+  setInterval(() => {
+    if (!state.locked && document.visibilityState === "visible" && (inTheDark || !isDark())) fn();
+  }, ms);
+}
+
+// The page can't do much without its settings, so when the network is down as it starts, it keeps trying.
+async function loadConfig() {
+  for (let wait = 2_000; ; wait = Math.min(2 * wait, 30_000)) {
+    try {
+      return await api("/api/config");
+    } catch (err) {
+      if (err.code === "signin_required") throw err;
+      if (err.code !== "network") return {};
+      await sleep(wait);
+    }
+  }
 }
 
 async function init() {
   setLanguage();
   showSignInError();
+  setUpNight(stirred, (dark) => { pauseAmbience(dark); if (!dark) loadAll(); });
+  const hours = wasDark();
+  if (hours) { // reloaded in the small hours: stay dark
+    state.lastTouch = 0;
+    state.config.night = hours;
+  }
   tickClock();
   setInterval(tickClock, 1000);
 
   try {
-    state.config = await api("/api/config");
-  } catch (err) {
-    if (err.code === "signin_required") return;
-    state.config = {};
+    state.config = await loadConfig();
+  } catch {
+    return; // signed out
   }
 
   setLanguage(state.config.language);
@@ -2351,12 +2419,17 @@ async function init() {
     loadAll();
   });
   document.addEventListener("pointerdown", () => { state.lastTouch = Date.now(); keepAwake(); }, { passive: true });
+  document.addEventListener("click", () => {
+    if (isDark() || state.locked) return;
+    if (Date.now() - state.listsAsked > STALE_MS) loadLists();
+    if (Date.now() - state.spotifyAsked > STALE_MS) loadSpotify();
+  });
   document.addEventListener("input", () => { state.lastTouch = Date.now(); });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
+      stirred();
       keepAwake();
       loadAll();
-      checkVersion();
     }
   });
   // Back online after the wifi dropped, or brought back from Safari's page cache: catch up at once.
@@ -2370,12 +2443,11 @@ async function init() {
   every(REFRESH.weather, loadWeather);
   every(REFRESH.accounts, loadAccounts);
   every(REFRESH.trips, loadTrips);
-  every(REFRESH.spotify, loadSpotify);
-  every(REFRESH.plan, loadPlan);
+  every(REFRESH.spotify, () => {
+    if ((state.spotify && state.spotify.playing) || Date.now() - state.spotifyAsked > SPOTIFY_QUIET_MS - 1000) loadSpotify();
+  });
   every(REFRESH.dinners, loadDinners);
-  every(REFRESH.layout, loadLayout);
-  every(REFRESH.version, checkVersion);
-  checkVersion();
+  every(REFRESH.pulse, loadPulse, true);
   $("sp-play").addEventListener("click", () => spotifyAction("toggle"));
   $("sp-next").addEventListener("click", () => spotifyAction("next"));
   $("sp-prev").addEventListener("click", () => spotifyAction("previous"));

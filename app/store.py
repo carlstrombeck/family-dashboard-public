@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Protocol
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 SUPABASE_TABLE = "dashboard_kv"
 MEMBERS_TABLE = "dashboard_members"
@@ -77,6 +79,14 @@ class FileStore:
             raise StoreError(f"Could not save {key} in {self._dir}: {exc}") from exc
 
 
+def _reader() -> requests.Session:
+    """Keeps connections open between reads, which is most of what the screens ask for all day. One that went stale
+    while the function slept is replaced and the read tried again; writes open their own, so none is sent twice."""
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=Retry(total=2, backoff_factor=0.1, allowed_methods={"GET"})))
+    return session
+
+
 class SupabaseStore:
     """Rows in a Supabase table, through its REST API with the project's secret key."""
 
@@ -85,6 +95,7 @@ class SupabaseStore:
     def __init__(self, url: str, key: str) -> None:
         self._rest = f"{url.rstrip('/')}/rest/v1"
         self._endpoint = f"{self._rest}/{SUPABASE_TABLE}"
+        self._reader = _reader()
         self._headers = {"apikey": key}
         if not key.startswith("sb_"):
             # Legacy service_role keys are JWTs and also go in Authorization. The newer
@@ -107,7 +118,7 @@ class SupabaseStore:
 
     def get(self, key: str) -> dict | None:
         try:
-            resp = requests.get(
+            resp = self._reader.get(
                 self._endpoint,
                 params={"key": f"eq.{key}", "select": "value"},
                 headers=self._headers,
@@ -135,7 +146,7 @@ class SupabaseStore:
 
     def members(self) -> dict[str, str]:
         try:
-            resp = requests.get(
+            resp = self._reader.get(
                 f"{self._rest}/{MEMBERS_TABLE}", params={"select": "email,role"}, headers=self._headers, timeout=10
             )
         except requests.RequestException as exc:
@@ -146,7 +157,7 @@ class SupabaseStore:
     def add_split_expense(self, fields: dict, people: tuple[str, str], ratio_column: str) -> int:
         """Insert an expense with the split in effect on its date; returns the new row id."""
         try:
-            resp = requests.get(f"{self._rest}/{SPLIT_INCOMES}", params={"select": "*"}, headers=self._headers, timeout=10)
+            resp = self._reader.get(f"{self._rest}/{SPLIT_INCOMES}", params={"select": "*"}, headers=self._headers, timeout=10)
             self._check(resp, "Split incomes read")
             ratio = split_ratio(resp.json(), fields["date"], people)
             if ratio is None:
@@ -171,7 +182,7 @@ class SupabaseStore:
         rows: list[dict] = []
         while True:
             try:
-                resp = requests.get(
+                resp = self._reader.get(
                     f"{self._rest}/{SPLIT_ENTRIES}",
                     params={"select": f"type,amount,paid_by,paid_to,ratio_ppm:{ratio_column},review,reviewer", "order": "id.asc",
                             "limit": 1000, "offset": len(rows)},

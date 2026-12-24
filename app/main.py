@@ -303,6 +303,16 @@ def create_app(
             "countdown": {"to": settings.countdown_to, "from": settings.countdown_from or None,
                           "label": settings.countdown_label} if settings.countdown_to else None,
             "defaultCalendar": settings.default_calendar or None,
+            "night": settings.night,
+        }
+
+    @app.get("/api/pulse")
+    def pulse(start: str):
+        """The small things that change now and then, in one request: screens that are always on ask every minute."""
+        return {
+            "version": version[:12] or None,
+            "layouts": with_store(layouts.all),
+            "plan": with_store(lambda: day_plan.days(parse_day(start), 14)) if day_plan else None,
         }
 
     @app.get("/api/calendar")

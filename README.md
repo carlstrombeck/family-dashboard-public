@@ -11,6 +11,7 @@ An always-on kitchen dashboard for an iPad: the family's week from Google Calend
 - **Upcoming trips:** flights Gmail adds to the connected account's calendar ("Flight to Faro (SK 2847)"), plus flights, SJ trains and all-day events of two days or more in `TRIPS_CALENDAR` (default `DEFAULT_CALENDAR`). Leaving home starts a trip and coming home ends it. Home is `TRIPS_HOME`, by default `WEATHER_PLACE`.
 - **Who does what:** who drops off and picks up at preschool, and who works from home, at the office or is off, for the two people in `SPLIT_PEOPLE`. The tile shows today, and tomorrow from 17:00; "Plan ahead" opens two weeks. Last week's choice shows as a dashed hint. Weekends and Swedish holidays are days off.
 - **Your own arrangement:** the tiles spread over the columns by themselves so that as much as possible is in view, and fold to one row with the essentials when it gets tight. Tap a tile's name to fold or open it. Hold it and drag to move it (a mouse can drag straight away). **Arrange** in the header also changes heights, column widths, the number of columns and of days in the agenda, hides tiles, and puts everything back. The family's screens share the arrangement, one for each kind: landscape, upright tablet and phone.
+- **At night** (23:00 to 06:00) a screen nobody touches dims to a dark clock. A tap, or a voice command, brings everything back.
 - **Dinner:** a row with tonight's dish that opens to the next three dinners at home (days covered by a trip are skipped), suggested by Claude when `ANTHROPIC_API_KEY` is set. Swap a dish, or put its ingredients on the shopping list. `DINNER_NOTES` says who eats and what to avoid; it, the dates and recent dishes are sent to the Anthropic API.
 - **Voice commands overlap:** say the next "ASCA, …" while the last one is still being carried out. They run in order and are answered together.
 - **Spotify:** what the connected account is playing and on which speaker, with play/pause and skip (Premium). Make an app at developer.spotify.com with the redirect URI `https://<dashboard>/auth/spotify/callback`, set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, then connect the account on /setup.
@@ -205,6 +206,7 @@ All settings are environment variables: Vercel's project settings, or `.env` wit
 | `KEEP_EMAIL` / `KEEP_MASTER_TOKEN` | | From step 2. |
 | `KEEP_LISTS` | `family` | `family`, `shared`, or note titles, comma-separated. |
 | `WEATHER_LAT` / `WEATHER_LON` / `WEATHER_PLACE` | *(off)* | Weather in the header (Open-Meteo, no key). From 20:00 it shows tomorrow. |
+| `NIGHT_HOURS` | `23-6` | When a screen nobody has touched for ten minutes dims to a dark clock, `off` for never. |
 | `ANTHROPIC_API_KEY` | *(off)* | Turns on voice commands (below). A key from platform.claude.com. |
 | `ASSISTANT_NAME` | `ASCA` | The wake word. |
 | `ASSISTANT_ALIASES` | ASCA's usual mishearings | How speech recognition mishears the wake word, comma-separated. |

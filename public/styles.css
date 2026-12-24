@@ -1128,6 +1128,19 @@ body.amb-fog::after {
 
 /* ---------- setup page ---------- */
 
+/* ---------- the dark clock at night (night.js) ---------- */
+
+.night {
+  position: fixed; inset: 0; z-index: 60; width: 100%; padding: 0; border: 0; background: #000; color: #7d624f;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.6vh; overflow: hidden;
+  font: inherit; text-align: center; cursor: none; opacity: 0; visibility: hidden;
+  transition: opacity 0.6s, visibility 0s 0.6s;
+}
+.night.on { opacity: 1; visibility: visible; transition: opacity 2.5s; }
+.night > * { transform: translate(var(--x, 0), var(--y, 0)); max-width: 80vw; }
+.night-time { font-size: min(27vw, 44vh); font-weight: 200; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.night-line { font-size: clamp(17px, 2.3vw, 34px); color: #6f5746; }
+
 body.setup { display: block; height: auto; overflow: auto; }
 .setup main { max-width: 760px; margin: 0 auto; padding: 24px 0 48px; }
 .setup h1 { font-size: 32px; }

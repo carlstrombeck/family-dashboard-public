@@ -94,6 +94,17 @@ def test_demo_list_items_can_be_reordered(tmp_path):
     assert c.put(f"{url}/nope/position", json={"after": None}).status_code == 404
 
 
+@pytest.mark.parametrize("value,hours", [
+    (None, (23, 6)), ("", (23, 6)), ("22-7", (22, 7)), (" 0 - 5 ", (0, 5)),
+    ("off", None), ("none", None), ("23", None), ("23-23", None), ("22-24", None),
+])
+def test_night_hours(value, hours, tmp_path):
+    settings = load_settings({"NIGHT_HOURS": value} if value is not None else {})
+    assert settings.night == hours
+    shown = TestClient(main.create_app(Settings(demo=True, data_dir=tmp_path, night=settings.night))).get("/api/config")
+    assert shown.json()["night"] == (list(hours) if hours else None)
+
+
 def test_unconfigured_integrations_explain_themselves(tmp_path):
     c = client(tmp_path)
     cal = c.get("/api/calendar", params=RANGE)
