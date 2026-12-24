@@ -62,6 +62,7 @@ class Settings:
     # A countdown in the right-hand column: an ISO date-time with offset and its text. Kept in settings,
     # not in the code, since it may be private family news.
     countdown_to: str = ""
+    countdown_from: str = ""  # optional start: shows days done and how far along it is
     countdown_label: str = ""
     apps_for: tuple[str, ...] = ()
 
@@ -162,5 +163,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         apps_url=env.get("APPS_URL", "").strip(),
         apps_for=tuple(e.lower() for e in _list(env.get("APPS_FOR"))),
         countdown_to=env.get("COUNTDOWN_TO", "").strip(),
+        countdown_from=env.get("COUNTDOWN_FROM", "").strip(),
         countdown_label=env.get("COUNTDOWN_LABEL", "").strip(),
     )

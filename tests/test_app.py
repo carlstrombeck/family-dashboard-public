@@ -535,4 +535,5 @@ def test_countdown_comes_from_settings_only(tmp_path):
     assert c.get("/api/config").json()["countdown"] is None
     c = TestClient(main.create_app(S(data_dir=tmp_path, demo=True, countdown_to="2027-05-05T00:00:00+02:00",
                                      countdown_label="Something nice")))
-    assert c.get("/api/config").json()["countdown"] == {"to": "2027-05-05T00:00:00+02:00", "label": "Something nice"}
+    assert c.get("/api/config").json()["countdown"] == {"to": "2027-05-05T00:00:00+02:00", "from": None,
+                                                         "label": "Something nice"}

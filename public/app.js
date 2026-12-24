@@ -24,6 +24,7 @@ const STRINGS = {
     keepMissing: "Google Keep isn't set up yet.", lists: "Lists",
     noSharedNotes: "No Keep notes are shared with the family yet.",
     cdUnits: ["days", "hours", "min", "sec"], cdDone: "Today!",
+    cdSince: (n, pct) => `${n} days done · ${pct} %`,
     accounts: "Points & balances", finances: "Family finances", points: "points", updatedOn: (d) => `updated ${d}`,
     owes: (debtor, creditor) => `${debtor} owes ${creditor}`, settled: "All square",
     toReview: (n, who) => `${n} to approve in Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
@@ -55,6 +56,7 @@ const STRINGS = {
     keepMissing: "Google Keep är inte inställt än.", lists: "Listor",
     noSharedNotes: "Inga Keep-anteckningar är delade med familjen än.",
     cdUnits: ["dagar", "tim", "min", "sek"], cdDone: "Idag!",
+    cdSince: (n, pct) => `${n} dagar gått · ${pct} %`,
     accounts: "Poäng & saldon", finances: "Familjens ekonomi", points: "poäng", updatedOn: (d) => `uppdaterad ${d}`,
     owes: (debtor, creditor) => `${debtor} är skyldig ${creditor}`, settled: "Kvitt",
     toReview: (n, who) => `${n} att godkänna i Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
@@ -246,6 +248,16 @@ function renderCountdown(now) {
   }
   if (!show) return;
   $("cd-label").textContent = cd.label;
+  // Days done since the start, and a bar for how far along it is.
+  const start = cd.from && new Date(cd.from);
+  const total = start ? target - start : NaN;
+  $("cd-progress").hidden = !(total > 0);
+  if (total > 0) {
+    const done = Math.min(Math.max(now - start, 0), total);
+    const pct = Math.floor((done / total) * 100);
+    $("cd-fill").style.width = `${(done / total) * 100}%`;
+    $("cd-since").textContent = t.cdSince(Math.floor(done / 86_400_000), pct);
+  }
   if (left <= 0) {
     if ($("cd-time").dataset.done !== "1") $("cd-time").replaceChildren(h("span", { class: "cd-done" }, `🎉 ${t.cdDone}`));
     $("cd-time").dataset.done = "1";
