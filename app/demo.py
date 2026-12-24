@@ -243,3 +243,9 @@ def trips() -> dict:
         {"destination": "Kullavik", "start": (today + timedelta(days=24)).isoformat(),
          "end": (today + timedelta(days=26)).isoformat(), "stops": [], "modes": ["away"], "flights": []},
     ]}
+
+
+def spotify() -> dict:
+    return {"playing": True, "progress": 74_000,
+            "item": {"title": "Here Comes the Sun", "artist": "The Beatles", "image": None, "duration": 185_000, "url": None},
+            "device": {"name": "Köket", "type": "Speaker", "volume": 40}}

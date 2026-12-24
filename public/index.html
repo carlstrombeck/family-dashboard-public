@@ -63,7 +63,24 @@
       <div class="panel-body" id="agenda"></div>
     </section>
 
-    <div class="lists" id="lists"></div>
+    <div class="lists" id="lists">
+      <section class="panel spotify" id="spotify-panel" hidden>
+        <div class="sp-art" id="sp-art" aria-hidden="true"></div>
+        <div class="sp-main">
+          <div class="sp-title" id="sp-title"></div>
+          <div class="sp-artist" id="sp-artist"></div>
+          <div class="sp-bar"><i id="sp-fill"></i></div>
+          <div class="sp-foot">
+            <span class="sp-device" id="sp-device"></span>
+            <span class="sp-controls">
+              <button type="button" id="sp-prev" data-i18n-label="spPrev">⏮︎</button>
+              <button type="button" id="sp-play" class="sp-play" data-i18n-label="spPlay">▶︎</button>
+              <button type="button" id="sp-next" data-i18n-label="spNext">⏭︎</button>
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
 
     <div class="side" id="side">
       <section class="panel countdown" id="countdown-panel" hidden>

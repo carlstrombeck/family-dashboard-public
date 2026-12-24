@@ -7,7 +7,7 @@ const WEEK_MIN_HOURS = 6; // the week view never zooms in closer than this
 const WEEK_DEFAULT_HOURS = [8, 18]; // when the week has no timed events
 const VIEW_KEY = "calendarView";
 const BACK_TO_TODAY_MS = 2 * 60_000; // a browsed week returns to today after two minutes untouched
-const REFRESH = { calendar: 5 * 60_000, lists: 30_000, weather: 15 * 60_000, accounts: 30 * 60_000, trips: 30 * 60_000 };
+const REFRESH = { calendar: 5 * 60_000, lists: 30_000, weather: 15 * 60_000, accounts: 30 * 60_000, trips: 30 * 60_000, spotify: 10_000 };
 const TOMORROW_WEATHER_FROM = 20; // from 20:00 the header shows tomorrow's weather
 const REQUEST_TIMEOUT = 20_000;
 const LINGER_MS = 4_000; // a ticked item stays in place briefly so a wrong tap is easy to undo
@@ -26,6 +26,8 @@ const STRINGS = {
     keepMissing: "Google Keep isn't set up yet.", lists: "Lists",
     noSharedNotes: "No Keep notes are shared with the family yet.",
     cdUnits: ["days", "hours", "min", "sec"], cdDone: "Today!",
+    spPrev: "Previous", spPlay: "Play or pause", spNext: "Next", spNothing: "Nothing playing",
+    spStart: "Press play to carry on where you left off",
     trips: "Upcoming trips", tripNow: "Away now", tripIn: (n) => (n === 0 ? "Today" : n === 1 ? "Tomorrow" : `In ${n} days`),
     nights: (n) => `${n} night${n === 1 ? "" : "s"}`, noReturn: "no flight home yet",
     cdSince: (n, pct) => `${n} days done · ${pct} %`,
@@ -60,6 +62,8 @@ const STRINGS = {
     keepMissing: "Google Keep är inte inställt än.", lists: "Listor",
     noSharedNotes: "Inga Keep-anteckningar är delade med familjen än.",
     cdUnits: ["dagar", "tim", "min", "sek"], cdDone: "Idag!",
+    spPrev: "Föregående", spPlay: "Spela eller pausa", spNext: "Nästa", spNothing: "Inget spelas",
+    spStart: "Tryck play för att fortsätta där ni slutade",
     trips: "Kommande resor", tripNow: "Borta nu", tripIn: (n) => (n === 0 ? "Idag" : n === 1 ? "Imorgon" : `Om ${n} dagar`),
     nights: (n) => `${n} ${n === 1 ? "natt" : "nätter"}`, noReturn: "inget hemflyg än",
     cdSince: (n, pct) => `${n} dagar gått · ${pct} %`,
@@ -280,6 +284,7 @@ function tickClock() {
   const now = new Date();
   if (now.getSeconds() === 0) updateAmbience(now); // holidays start and end on the minute
   if (state.config.countdown) renderCountdown(now);
+  if (state.spotify) tickSpotify();
   $("time").textContent = fmt.time.format(now);
   $("weekday").textContent = cap(fmt.weekday.format(now));
   $("fulldate").textContent = `${fmt.date.format(now)} · ${t.week} ${isoWeek(now)}`;
@@ -780,6 +785,75 @@ function renderWeather() {
   el.hidden = false;
 }
 
+// ---------- spotify ----------
+// What the connected Spotify account is playing, on which speaker, with pause and skip.
+
+async function loadSpotify() {
+  if (!state.config.spotify || document.hidden) return;
+  try {
+    state.spotify = await api("/api/spotify");
+    state.spotifyAt = Date.now();
+  } catch (err) {
+    state.spotify = err.code === "spotify_not_connected" ? null : state.spotify;
+  }
+  renderSpotify();
+}
+
+function renderSpotify() {
+  const sp = state.spotify;
+  $("spotify-panel").hidden = !sp;
+  fitSide();
+  if (!sp) return;
+  const item = sp.item;
+  $("spotify-panel").classList.toggle("idle", !item);
+  $("sp-title").textContent = item ? item.title : t.spNothing;
+  $("sp-artist").textContent = item ? item.artist : t.spStart;
+  $("sp-device").textContent = sp.device && sp.device.name ? `🔊 ${sp.device.name}` : "";
+  const art = $("sp-art");
+  if (item && item.image) {
+    if (art.dataset.src !== item.image) {
+      art.dataset.src = item.image;
+      art.replaceChildren(h("img", { src: item.image, alt: "" }));
+    }
+  } else {
+    delete art.dataset.src;
+    art.replaceChildren(h("span", {}, "♫"));
+  }
+  const play = $("sp-play");
+  play.textContent = sp.playing ? "⏸︎" : "▶︎";
+  play.classList.toggle("on", sp.playing);
+  tickSpotify();
+}
+
+// Move the progress bar along between polls.
+function tickSpotify() {
+  const sp = state.spotify;
+  if (!sp || !sp.item || !sp.item.duration) { $("sp-fill").style.width = "0"; return; }
+  const elapsed = (sp.progress || 0) + (sp.playing ? Date.now() - state.spotifyAt : 0);
+  $("sp-fill").style.width = `${Math.min(100, (elapsed / sp.item.duration) * 100)}%`;
+  if (sp.playing && elapsed > sp.item.duration + 1500 && !state.spotifySoon) { // next song: ask now
+    state.spotifySoon = true;
+    setTimeout(() => { state.spotifySoon = false; loadSpotify(); }, 800);
+  }
+}
+
+async function spotifyAction(action) {
+  const sp = state.spotify;
+  if (sp && action === "toggle") { // answer the tap at once; Spotify catches up
+    action = sp.playing ? "pause" : "play";
+    sp.progress = (sp.progress || 0) + (sp.playing ? Date.now() - state.spotifyAt : 0);
+    state.spotifyAt = Date.now();
+    sp.playing = !sp.playing;
+    renderSpotify();
+  }
+  try {
+    await api(`/api/spotify/${action}`, { method: "POST" });
+  } catch (err) {
+    toast(err.message || t.saveFailed);
+  }
+  setTimeout(loadSpotify, 600);
+}
+
 // ---------- upcoming trips ----------
 // From the flights Gmail puts in the calendar: out from home starts a trip, the flight home ends it.
 
@@ -1102,7 +1176,7 @@ function listPanel(key) {
 // The right-hand column holds the balances (and the finances link) and the second half of the lists.
 function fitSide() {
   const shown = (id) => !$(id).hidden && $("side").contains($(id));
-  const empty = !shown("accounts-panel") && !shown("countdown-panel") && !shown("trips-panel")
+  const empty = !shown("accounts-panel") && !shown("countdown-panel") && !shown("trips-panel") && !shown("spotify-panel")
     && !$("more-lists").childElementCount;
   $("side").hidden = empty;
   document.body.classList.toggle("no-side", empty);
@@ -1111,7 +1185,8 @@ function fitSide() {
 function placeLists(panels) {
   $("side").prepend($("countdown-panel"), $("trips-panel"));
   const split = Math.ceil(panels.length / 2);
-  $("lists").replaceChildren(...panels.slice(0, split));
+  // Spotify sits under the lists in the middle column, which usually has room to spare.
+  $("lists").replaceChildren(...panels.slice(0, split), $("spotify-panel"));
   $("more-lists").replaceChildren(...panels.slice(split));
   state.compactLists = null;
   fitSide();
@@ -1131,7 +1206,7 @@ function arrangeTiles() {
   if (short === state.compactLists) return;
   state.compactLists = short;
   const tiles = [$("countdown-panel"), $("trips-panel")];
-  if (short) $("lists").append(...tiles);
+  if (short) $("spotify-panel").before(...tiles);
   else $("side").prepend(...tiles);
   fitSide();
 }
@@ -1760,6 +1835,7 @@ function loadAll() {
   loadWeather();
   loadAccounts();
   loadTrips();
+  loadSpotify();
 }
 
 function every(ms, fn) {
@@ -1829,6 +1905,10 @@ async function init() {
   every(REFRESH.weather, loadWeather);
   every(REFRESH.accounts, loadAccounts);
   every(REFRESH.trips, loadTrips);
+  every(REFRESH.spotify, loadSpotify);
+  $("sp-play").addEventListener("click", () => spotifyAction("toggle"));
+  $("sp-next").addEventListener("click", () => spotifyAction("next"));
+  $("sp-prev").addEventListener("click", () => spotifyAction("previous"));
 }
 
 init();

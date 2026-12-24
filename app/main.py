@@ -28,6 +28,7 @@ from .config import Settings, load_settings
 from .gkeep import MAX_SHARED_NOTES, ItemNotFound, KeepError, KeepLists
 from .google_auth import AuthError, GoogleAuth, NotConnected, is_revoked, parse_redirect_url
 from .store import Store, StoreError, make_store, split_balance, split_waiting
+from .spotify import Spotify, SpotifyError
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "public"
 COOKIE = "fd_key"
 COOKIE_MAX_AGE = 10 * 365 * 24 * 3600
 OAUTH_COOKIE = "fd_oauth"
+SPOTIFY_COOKIE = "fd_spotify"
 NEXT_COOKIE = "fd_next"
 MAX_RANGE = timedelta(days=42)
 MAX_EVENT_LENGTH = timedelta(days=31)
@@ -110,6 +112,7 @@ def create_app(
     settings = settings or load_settings()
     store = store or make_store(settings)
     google = GoogleAuth(settings, store)
+    spotify = Spotify(settings.spotify_client_id, settings.spotify_client_secret, store)
     cache = TTLCache()
 
     def hidden_notes() -> frozenset[str]:
@@ -162,7 +165,7 @@ def create_app(
         )
 
     open_paths = {"/api/health", "/api/unlock", "/auth/login", "/auth/logout", "/auth/google/callback"}
-    admin_paths = ("/setup", "/auth/google/start", "/auth/google/paste")
+    admin_paths = ("/setup", "/auth/google/start", "/auth/google/paste", "/auth/spotify")
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -277,6 +280,7 @@ def create_app(
             "split": dict(settings.split_people) or None,
             "financesUrl": settings.finances_url,
             "appsUrl": settings.apps_url if not settings.apps_for or who.lower() in settings.apps_for else None,
+            "spotify": settings.demo or spotify.connected,
             "countdown": {"to": settings.countdown_to, "from": settings.countdown_from or None,
                           "label": settings.countdown_label} if settings.countdown_to else None,
             "defaultCalendar": settings.default_calendar or None,
@@ -686,6 +690,69 @@ def create_app(
         cache.discard(lambda key: key == SPLIT_CACHE)
         return {"ok": True}
 
+    # -- spotify ------------------------------------------------------------------------------
+
+    def spotify_redirect(request: Request) -> str:
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        return f"{'https' if _is_https(request) else 'http'}://{host}/auth/spotify/callback"
+
+    def spotify_call(fn: Callable):
+        try:
+            return fn()
+        except SpotifyError as exc:
+            status = {"spotify_not_connected": 503, "no_device": 409, "premium_required": 403, "bad_action": 400}
+            raise ApiError(status.get(exc.code, 502), exc.code, str(exc)) from exc
+        except StoreError as exc:
+            raise ApiError(502, "storage_error", str(exc)) from exc
+        except requests.RequestException as exc:
+            raise ApiError(502, "network", "Could not reach Spotify.") from exc
+
+    @app.get("/api/spotify")
+    def spotify_now():
+        if settings.demo:
+            return demo.spotify()
+        return spotify_call(lambda: cache.get_or_set("spotify", 5, spotify.now_playing))
+
+    @app.post("/api/spotify/{action}")
+    def spotify_control(action: str):
+        if settings.demo:
+            return {"ok": True}
+        spotify_call(lambda: spotify.control(action))
+        cache.discard(lambda key: key == "spotify")
+        return {"ok": True}
+
+    @app.get("/auth/spotify/start")
+    def spotify_start(request: Request):
+        if not spotify.configured:
+            return RedirectResponse("/setup?error=" + quote("Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET first.") + "#spotify", 303)
+        url, state = spotify.authorization_url(spotify_redirect(request))
+        response = RedirectResponse(url, 303)
+        response.set_cookie(SPOTIFY_COOKIE, state, max_age=900, httponly=True, samesite="lax", secure=_is_https(request))
+        return response
+
+    @app.get("/auth/spotify/callback")
+    def spotify_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        expected = request.cookies.get(SPOTIFY_COOKIE, "")
+        if error or not code or not expected or not secrets.compare_digest(state, expected):
+            reason = "Spotify sign-in was cancelled." if error else "The Spotify sign-in expired. Try again."
+            return RedirectResponse("/setup?error=" + quote(reason) + "#spotify", 303)
+        try:
+            spotify.complete(code, spotify_redirect(request))
+        except (SpotifyError, StoreError, requests.RequestException) as exc:
+            return RedirectResponse("/setup?error=" + quote(str(exc) or "Could not reach Spotify.") + "#spotify", 303)
+        cache.discard(lambda key: key == "spotify")
+        response = RedirectResponse("/setup?ok=spotify#spotify", 303)
+        response.delete_cookie(SPOTIFY_COOKIE)
+        return response
+
+    @app.post("/auth/spotify/disconnect")
+    def spotify_disconnect():
+        try:
+            spotify.disconnect()
+        except StoreError as exc:
+            return RedirectResponse("/setup?error=" + quote(str(exc)) + "#spotify", 303)
+        return RedirectResponse("/setup#spotify", 303)
+
     @app.post("/api/refresh")
     def refresh():
         cache.clear()
@@ -742,7 +809,8 @@ def create_app(
 
     @app.get("/setup", response_class=HTMLResponse)
     def setup(request: Request, ok: str = "", error: str = ""):
-        return _render_setup(settings, store, google, keep, members, request.state.user, calendar_list, ok, error)
+        return _render_setup(settings, store, google, keep, members, request.state.user, calendar_list, ok, error,
+                             spotify, spotify_redirect(request))
 
     @app.post("/setup/eurobonus")
     def setup_eurobonus(points: str = Form("")):
@@ -777,7 +845,7 @@ def create_app(
 
 def _render_setup(
     settings: Settings, store: Store, google: GoogleAuth, keep: KeepLists | None, members: Members,
-    user: tuple, calendar_list, ok: str, error: str,
+    user: tuple, calendar_list, ok: str, error: str, spotify: Spotify | None = None, spotify_redirect: str = "",
 ) -> str:
     e = html.escape
     env = "Vercel's environment variables" if settings.serverless else "<code>.env</code>"
@@ -789,6 +857,8 @@ def _render_setup(
         parts.append('<p class="notice ok">Saved which notes are shown.</p>')
     if ok == "eurobonus":
         parts.append('<p class="notice ok">Saved the EuroBonus balance.</p>')
+    if ok == "spotify":
+        parts.append('<p class="notice ok">Spotify is connected.</p>')
     if error:
         parts.append(f'<p class="notice bad">{e(error)}</p>')
 
@@ -898,6 +968,31 @@ def _render_setup(
         except (KeepError, StoreError) as exc:
             parts.append(f'<p class="notice bad">{e(str(exc))}</p>')
     parts.append("</section>")
+
+    # Spotify
+    if spotify is not None:
+        parts.append('<section id="spotify"><h2>Spotify</h2>')
+        if not spotify.configured:
+            parts.append(
+                "<p>Shows what's playing and lets you pause and skip from the dashboard. Make an app at "
+                '<a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> '
+                f"(Web API) with the redirect URI <code>{e(spotify_redirect)}</code>, then put its Client ID and Client "
+                f"secret in {env} as <code>SPOTIFY_CLIENT_ID</code> and <code>SPOTIFY_CLIENT_SECRET</code> and {apply}.</p>")
+        else:
+            try:
+                connected = spotify.connected
+            except StoreError:
+                connected = False
+            if connected:
+                parts.append("<p>Connected. The tile shows what this account plays, on any of its speakers. "
+                             "Pause and skip need Spotify Premium.</p>"
+                             '<form method="post" action="/auth/spotify/disconnect"><button class="secondary" type="submit">'
+                             "Disconnect Spotify</button></form>")
+            else:
+                parts.append("<p>Connect the Spotify account that plays in the kitchen.</p>"
+                             '<p><a class="button" href="/auth/spotify/start">Connect Spotify</a></p>'
+                             f"<p class=\"hint\">Redirect URI in the Spotify app: <code>{e(spotify_redirect)}</code></p>")
+        parts.append("</section>")
 
     # EuroBonus
     if settings.eurobonus:

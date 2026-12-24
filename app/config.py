@@ -26,6 +26,9 @@ class Settings:
 
     google_client_id: str = ""
     google_client_secret: str = ""
+    # Spotify tile: an app at developer.spotify.com; the account itself is connected on /setup.
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8080/auth/google/callback"
     google_refresh_token: str = ""
 
@@ -141,6 +144,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         language=env.get("DASHBOARD_LANGUAGE", "").strip().lower(),
         google_client_id=env.get("GOOGLE_CLIENT_ID", "").strip(),
         google_client_secret=env.get("GOOGLE_CLIENT_SECRET", "").strip(),
+        spotify_client_id=env.get("SPOTIFY_CLIENT_ID", "").strip(),
+        spotify_client_secret=env.get("SPOTIFY_CLIENT_SECRET", "").strip(),
         google_redirect_uri=_redirect_uri(env, defaults.google_redirect_uri),
         google_refresh_token=env.get("GOOGLE_REFRESH_TOKEN", "").strip(),
         calendars=_list(env.get("CALENDARS")),
