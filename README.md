@@ -218,6 +218,7 @@ All settings are environment variables: Vercel's project settings, or `.env` wit
 | `DASHBOARD_ADMINS` | *(none)* | Google accounts that can always sign in as admin. |
 | `SESSION_SECRET` | derived from the Google client secret | Signs session cookies. |
 | `DASHBOARD_ACCESS_KEY` | *(none)* | Optional shared admin password, for installs without Google sign-in. |
+| `FRAME_KEY` | *(none)* | Lets a TV read what it shows (calendar, weather, plan, dinners, trips and lists), with the key in the header `x-dashboard-key`. It can't change anything, and can't open the rest. |
 | `DASHBOARD_TITLE` | *(none)* | Shown top right, e.g. "The Smiths". |
 | `DASHBOARD_LANGUAGE` | iPad's language | `en` or `sv`. |
 | `DEMO_MODE` | `false` | Sample data, no accounts needed. |

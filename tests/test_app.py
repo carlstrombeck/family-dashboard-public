@@ -1,5 +1,5 @@
 import json
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -53,6 +53,38 @@ def test_access_key_guards_api_and_setup_but_not_static(tmp_path):
     assert "httponly" in ok.headers["set-cookie"].lower()
     assert c.get("/api/config").json()["demo"] is True
     assert c.get("/setup").status_code == 200
+
+
+def test_the_tv_reads_what_it_shows_and_nothing_else(tmp_path):
+    c = client(tmp_path, frame_key="the TV's key", access_key="sesame", demo=True)
+    tv = {"X-Dashboard-Key": "the TV's key"}
+    shown = ["config", "weather", "trips", "lists", "dinners", "plan?start=2026-09-25", f"calendar?{urlencode(RANGE)}"]
+    assert [c.get(f"/api/{path}", headers=tv).status_code for path in shown] == [200] * 7
+    assert [c.get(f"/api/{path}").status_code for path in shown] == [401] * 7
+    assert set(c.get("/api/config", headers=tv).json()) == {"language", "plan"}  # and none of the other settings
+    for method, path in [("GET", "/api/accounts"), ("GET", "/api/spotify"), ("GET", "/api/voice/log"), ("GET", "/setup"),
+                         ("GET", "/auth/google/start"), ("POST", "/api/lists/1/items"), ("POST", "/api/events"),
+                         ("PUT", "/api/plan/2026-09-25"), ("POST", "/api/dinners/2026-09-25/swap"), ("POST", "/api/refresh"),
+                         ("GET", "/api/pulse?start=2026-09-25"), ("GET", "/api/layout"), ("PUT", "/api/layout/wide")]:
+        refused = c.request(method, path, headers=tv, json={}, follow_redirects=False)
+        assert refused.status_code == (401 if path.startswith("/api/") else 303), path
+
+
+def test_the_tv_shows_planned_dinners_but_never_orders_new_ones(tmp_path, monkeypatch):
+    ordered, suggest = [], demo.dinners
+    monkeypatch.setattr(demo, "dinners", lambda days, recent, wish: ordered.append(days) or suggest(days, recent, wish))
+    c = client(tmp_path, frame_key="the TV's key", access_key="sesame", demo=True)
+    dinners = lambda key: c.get("/api/dinners", headers={"X-Dashboard-Key": key}).json()["dinners"]
+    assert dinners("the TV's key") == [] and not ordered
+    planned = dinners("sesame")
+    assert planned and len(ordered) == 1
+    assert dinners("the TV's key") == planned and len(ordered) == 1
+
+
+def test_without_a_key_for_the_tv_an_empty_one_opens_nothing(tmp_path):
+    c = client(tmp_path, access_key="sesame", demo=True)
+    assert c.get("/api/lists", headers={"X-Dashboard-Key": ""}).status_code == 401
+    assert load_settings({"FRAME_KEY": " abc "}).frame_key == "abc"
 
 
 def test_header_key_works_too(tmp_path):
