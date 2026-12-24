@@ -7,7 +7,9 @@ const WEEK_MIN_HOURS = 6; // the week view never zooms in closer than this
 const WEEK_DEFAULT_HOURS = [8, 18]; // when the week has no timed events
 const VIEW_KEY = "calendarView";
 const BACK_TO_TODAY_MS = 2 * 60_000; // a browsed week returns to today after two minutes untouched
-const REFRESH = { calendar: 5 * 60_000, lists: 30_000, weather: 15 * 60_000, accounts: 30 * 60_000, trips: 30 * 60_000, spotify: 10_000 };
+// How often each part asks for news. The server keeps answers about as long, so this is what it costs.
+const REFRESH = { calendar: 2 * 60_000, lists: 30_000, weather: 10 * 60_000, accounts: 60_000, trips: 10 * 60_000,
+  spotify: 10_000, version: 5 * 60_000 };
 const TOMORROW_WEATHER_FROM = 20; // from 20:00 the header shows tomorrow's weather
 const REQUEST_TIMEOUT = 20_000;
 const LINGER_MS = 4_000; // a ticked item stays in place briefly so a wrong tap is easy to undo
@@ -1815,6 +1817,37 @@ function setUpVoice() {
   });
 }
 
+// ---------- new versions ----------
+// When a new version of the dashboard is out, reload by itself, so nobody has to press refresh.
+// It waits until no one is in the middle of something: typing, dragging, talking to it.
+
+async function checkVersion() {
+  let version;
+  try {
+    version = (await api("/api/health")).version;
+  } catch {
+    return;
+  }
+  if (!version) return;
+  if (!state.version) state.version = version;
+  else if (version !== state.version) state.newVersion = version;
+  if (state.newVersion) reloadWhenIdle();
+}
+
+function reloadWhenIdle() {
+  const active = document.activeElement;
+  const typing = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA");
+  const recent = Date.now() - (state.lastTouch || 0) < 60_000;
+  const talking = voice.busy || (voice.mode && voice.mode !== "wake");
+  // Safari may want a tap before it listens again after a reload, so with hands-free on, wait for the night.
+  const hour = new Date().getHours();
+  const listeningWait = voice.handsFree && !(hour >= 3 && hour < 5);
+  const busy = typing || recent || talking || listeningWait || state.dragging
+    || !$("unlock").hidden || document.querySelector(".overlay:not([hidden])");
+  if (busy) { clearTimeout(state.reloadTimer); state.reloadTimer = setTimeout(reloadWhenIdle, 60_000); return; }
+  location.reload();
+}
+
 // ---------- screen & lifecycle ----------
 
 let wakeLock = null;
@@ -1895,8 +1928,12 @@ async function init() {
     if (document.visibilityState === "visible") {
       keepAwake();
       loadAll();
+      checkVersion();
     }
   });
+  // Back online after the wifi dropped, or brought back from Safari's page cache: catch up at once.
+  addEventListener("online", () => loadAll());
+  addEventListener("pageshow", (event) => { if (event.persisted) loadAll(); });
 
   keepAwake();
   loadAll();
@@ -1906,6 +1943,8 @@ async function init() {
   every(REFRESH.accounts, loadAccounts);
   every(REFRESH.trips, loadTrips);
   every(REFRESH.spotify, loadSpotify);
+  every(REFRESH.version, checkVersion);
+  checkVersion();
   $("sp-play").addEventListener("click", () => spotifyAction("toggle"));
   $("sp-next").addEventListener("click", () => spotifyAction("next"));
   $("sp-prev").addEventListener("click", () => spotifyAction("previous"));

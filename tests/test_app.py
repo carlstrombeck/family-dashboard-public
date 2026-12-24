@@ -537,3 +537,10 @@ def test_countdown_comes_from_settings_only(tmp_path):
                                      countdown_label="Something nice")))
     assert c.get("/api/config").json()["countdown"] == {"to": "2027-05-05T00:00:00+02:00", "from": None,
                                                          "label": "Something nice"}
+
+
+def test_health_tells_which_version_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "abcdef1234567890")
+    c = TestClient(main.create_app(Settings(data_dir=tmp_path, demo=True)))
+    r = c.get("/api/health")
+    assert r.json() == {"ok": True, "version": "abcdef123456"} and r.headers["cache-control"] == "no-store"

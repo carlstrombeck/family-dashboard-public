@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import os
 import logging
 import secrets
 import time
@@ -201,9 +202,12 @@ def create_app(
     async def api_error(_request: Request, exc: ApiError):
         return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, exc.status)
 
+    # Which version is running, so open dashboards can reload themselves when a new one is out.
+    version = os.environ.get("VERCEL_GIT_COMMIT_SHA") or os.environ.get("VERCEL_DEPLOYMENT_ID") or ""
+
     @app.get("/api/health")
     def health():
-        return {"ok": True}
+        return JSONResponse({"ok": True, "version": version[:12] or None}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/unlock")
     def unlock(request: Request, key: str = Body(..., embed=True)):
@@ -305,7 +309,7 @@ def create_app(
             result["errors"] += [{"calendar": name, "error": "not_found"} for name in missing]
             return result
 
-        result = cache.get_or_set(("events", start, end), 120, lambda: with_google(load))
+        result = cache.get_or_set(("events", start, end), 60, lambda: with_google(load))
         return {**result, "canAdd": google.can_add_events}
 
     @app.get("/api/trips")
@@ -320,7 +324,7 @@ def create_app(
             chosen = gcal.choose_calendars(calendar_list(session), [wanted])[0] if wanted else []
             return trips.fetch_events(session, chosen[0].id if chosen else None, now)
 
-        events = cache.get_or_set("trip_events", 1800, lambda: with_google(load))
+        events = cache.get_or_set("trip_events", 600, lambda: with_google(load))
         return {"trips": trips.group_trips(events, home, now)}
 
     def forget_events() -> None:
@@ -428,7 +432,7 @@ def create_app(
             except requests.RequestException as exc:
                 raise ApiError(502, "weather_error", "Couldn't reach the weather service.") from exc
 
-        return cache.get_or_set("weather", 900, load)
+        return cache.get_or_set("weather", 600, load)
 
     @app.get("/api/accounts")
     def account_balances():
