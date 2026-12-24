@@ -1,5 +1,7 @@
 // Kitchen dashboard front end. Plain ES modules, no build step, written for Safari on iPad.
 
+import { setAmbience } from "./ambience.js";
+
 const CALENDAR_DAYS = 7;
 const WEEK_MIN_HOURS = 6; // the week view never zooms in closer than this
 const WEEK_DEFAULT_HOURS = [8, 18]; // when the week has no timed events
@@ -276,6 +278,7 @@ function renderCountdown(now) {
 
 function tickClock() {
   const now = new Date();
+  if (now.getSeconds() === 0) updateAmbience(now); // holidays start and end on the minute
   if (state.config.countdown) renderCountdown(now);
   $("time").textContent = fmt.time.format(now);
   $("weekday").textContent = cap(fmt.weekday.format(now));
@@ -736,7 +739,14 @@ async function loadWeather() {
   renderWeather();
 }
 
+function updateAmbience(now = new Date()) {
+  const w = state.weather && state.weather.now;
+  const cd = state.config && state.config.countdown;
+  setAmbience({ code: w ? w.code : null, isDay: w ? w.isDay : true, now, countdownTo: cd ? new Date(cd.to) : null });
+}
+
 function renderWeather() {
+  updateAmbience();
   const el = $("weather");
   const data = state.weather;
   const now = new Date();
