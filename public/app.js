@@ -1091,16 +1091,38 @@ function listPanel(key) {
 
 // The right-hand column holds the balances (and the finances link) and the second half of the lists.
 function fitSide() {
-  const empty = $("accounts-panel").hidden && $("countdown-panel").hidden && $("trips-panel").hidden
+  const shown = (id) => !$(id).hidden && $("side").contains($(id));
+  const empty = !shown("accounts-panel") && !shown("countdown-panel") && !shown("trips-panel")
     && !$("more-lists").childElementCount;
   $("side").hidden = empty;
   document.body.classList.toggle("no-side", empty);
 }
 
 function placeLists(panels) {
+  $("side").prepend($("countdown-panel"), $("trips-panel"));
   const split = Math.ceil(panels.length / 2);
   $("lists").replaceChildren(...panels.slice(0, split));
   $("more-lists").replaceChildren(...panels.slice(split));
+  state.compactLists = null;
+  fitSide();
+}
+
+// When the lists in the middle column are short, the countdown and trips move in under them, so the
+// column isn't mostly empty and the right-hand one has room to breathe.
+const SHORT_ITEMS = 4;
+
+function arrangeTiles() {
+  if (!state.lists || !state.lists.length) return;
+  const now = Date.now();
+  const middle = state.lists.slice(0, Math.ceil(state.lists.length / 2));
+  const open = middle.reduce((n, list) => n + (list.kind === "note" ? 3 : list.error ? 1
+    : (list.items || []).filter((it) => !it.checked || (state.lingering.get(it.id) || 0) > now).length), 0);
+  const short = open <= SHORT_ITEMS;
+  if (short === state.compactLists) return;
+  state.compactLists = short;
+  const tiles = [$("countdown-panel"), $("trips-panel")];
+  if (short) $("lists").append(...tiles);
+  else $("side").prepend(...tiles);
   fitSide();
 }
 
@@ -1154,6 +1176,8 @@ function renderLists() {
     const remaining = list.items.filter((it) => !it.checked).length;
     entry.count.hidden = remaining === 0;
     entry.count.textContent = String(remaining);
+    // Nothing left to do: the panel shrinks to fit and gives the others its room.
+    entry.panel.classList.toggle("all-done", open.length === 0 && !state.showChecked.has(list.id));
 
     const showDone = state.showChecked.has(list.id);
     const children = [
@@ -1177,6 +1201,7 @@ function renderLists() {
   });
 
   for (const [id, until] of state.lingering) if (until <= now) state.lingering.delete(id);
+  arrangeTiles();
 }
 
 // ---------- sign-in ----------

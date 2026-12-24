@@ -312,10 +312,13 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   overflow: hidden;
 }
 
-.lists .panel { flex: 1 1 0; }
-.side .lists { flex: 1 1 0; }
+/* A list is as tall as its items, up to the room there is; then it scrolls. */
+.lists .panel { flex: 0 1 auto; }
+.side .lists { flex: 0 1 auto; min-height: 0; }
 .side .accounts { flex: none; }
-.side .trips { flex: none; }
+/* Trips give way first when the right-hand column is short of room: they scroll inside their tile. */
+.panel.trips { flex: 0 4 auto; min-height: 120px; }
+.panel.trips .panel-body { overflow-y: auto; }
 .trip { padding: 6px 0 8px; border-top: 1px solid var(--line); }
 .trip:first-child { border-top: 0; }
 .trip-top { display: flex; align-items: baseline; gap: 10px; }
@@ -325,7 +328,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .trip.away .trip-when { color: #fff; background: var(--accent); }
 .trip-detail { font-size: 14px; color: var(--muted); margin-top: 2px; display: flex; flex-wrap: wrap; gap: 0 10px; }
 .trip-flights { margin-left: auto; font-variant-numeric: tabular-nums; }
-.side .countdown { flex: none; padding: 14px 20px 16px; }
+.panel.countdown { flex: none; padding: 14px 20px 16px; }
 .cd-label { font-size: 16px; font-weight: 650; color: var(--accent); margin-bottom: 6px; }
 .cd-time { display: flex; gap: 14px; align-items: baseline; }
 .cd-part { display: flex; flex-direction: column; align-items: center; min-width: 0; }
