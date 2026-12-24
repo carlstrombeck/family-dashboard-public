@@ -76,6 +76,9 @@ class Settings:
     night: tuple[int, int] | None = (23, 6)
     # Who eats and what to avoid, for the dinner suggestions. A setting since it's about the family.
     dinner_notes: str = ""
+    # The child that "Our day" says good morning to, and what it calls the two in SPLIT_PEOPLE: ("alex", "mum").
+    child_name: str = ""
+    child_says: tuple[tuple[str, str], ...] = ()
 
     # Google accounts that are always admins; more members can live in the dashboard_members table.
     admins: tuple[str, ...] = ()
@@ -193,5 +196,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         trips_calendar=env.get("TRIPS_CALENDAR", "").strip(),
         countdown_label=env.get("COUNTDOWN_LABEL", "").strip(),
         dinner_notes=env.get("DINNER_NOTES", "").strip(),
+        child_name=env.get("CHILD_NAME", "").strip(),
+        child_says=_people(env.get("CHILD_SAYS")),
         night=_hours(env.get("NIGHT_HOURS"), defaults.night),
     )

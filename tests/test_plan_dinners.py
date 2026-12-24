@@ -137,6 +137,23 @@ def test_plan_and_dinner_routes():
     assert c.post(f"/api/dinners/{first['date']}/swap", json={"wish": ""}).json()["title"] != first["title"]
 
 
+def test_shopping_for_all_dinners_at_once():
+    c, _ = app_with()
+    items = lambda: [i["text"] for i in c.get("/api/lists").json()["lists"][0]["items"] if not i["checked"]]  # noqa: E731
+    before = items()
+    dinners = c.get("/api/dinners").json()["dinners"]
+    days = [d["date"] for d in dinners]
+    bought = c.post("/api/dinners/shop", json={"days": days}).json()
+    assert bought["days"] == days and len(days) > 1
+    # The demo's dinners both need potatoes: once on the list, added together.
+    assert "Potatis, 1,8 kg" in bought["items"] and len([i for i in bought["items"] if i.startswith("Potatis")]) == 1
+    assert items() == before + bought["items"] and all(d["shopped"] for d in c.get("/api/dinners").json()["dinners"])
+    undo = {"days": bought["days"], "list_id": bought["list_id"], "ids": bought["ids"], "ticked": bought["ticked"]}
+    assert c.post("/api/dinners/shop/undo", json=undo).json() == {"ok": True}
+    assert items() == before and not any(d["shopped"] for d in c.get("/api/dinners").json()["dinners"])
+    assert c.post("/api/dinners/shop", json={"days": ["2020-01-01"]}).status_code in (400, 404)
+
+
 def test_voice_plans_the_day_and_undoes_it():
     today = datetime.now(main.STOCKHOLM).date()
     day = (today + timedelta(days=1)).isoformat()

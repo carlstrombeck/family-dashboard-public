@@ -25,6 +25,9 @@ OPEN_METEO = {
         "weather_code": [1, 2],
         "precipitation_probability": [0, 5],
         "is_day": [1, 1],
+        "apparent_temperature": [6.4, 12.2],
+        "precipitation": [0.0, 0.3],
+        "uv_index": [0.4, 3.1],
     },
 }
 
@@ -34,7 +37,8 @@ def test_weather_summary():
     assert w["now"] == {"temp": 13.4, "code": 2, "isDay": True}
     assert w["days"][1] == {"date": "2026-09-26", "code": 61, "max": 12.6, "min": 6.3, "rainChance": 70,
                             "rain": 4.2, "wind": 11.3}
-    assert w["hours"][1] == {"time": "2026-09-25T12:00", "temp": 14.0, "code": 2, "rainChance": 5, "isDay": True}
+    assert w["hours"][1] == {"time": "2026-09-25T12:00", "temp": 14.0, "code": 2, "rainChance": 5, "isDay": True,
+                             "feels": 12.2, "rain": 0.3, "uv": 3.1}
 
 
 def test_weather_endpoint_uses_configured_place_and_caches(tmp_path, monkeypatch):

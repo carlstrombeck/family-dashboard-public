@@ -1,11 +1,13 @@
 // Kitchen dashboard front end. Plain ES modules, no build step, written for Safari on iPad.
 
+import { namedDays } from "./almanac.js";
 import { pauseAmbience, setAmbience } from "./ambience.js";
+import { clothes, clothesPictures, closeDay, dayIsShown, dishPicture, eventPicture, namePictures, pointAt, showDay } from "./day.js";
 import { h } from "./dom.js";
 import { addTile, agendaDays, arrangeSoon, isArranging, openTile, removeTile, rest, setAgendaDays, setUpTiles,
   startArranging, stepper, tileCommand, tileName, useLayouts } from "./layout.js";
 import { isDark, setUpNight, tickNight, wasDark } from "./night.js";
-import { addToTimer, isRinging, isTiming, runningTimers, setUpTimers, startTimer, stopRinging, stopTimers, timerChoices,
+import { addToTimer, isRinging, isTiming, needsScreen, remindAt, runningTimers, setUpTimers, startTimer, stopRinging, stopTimers, timerChoices,
   timerLength, timerSummary, withTimers } from "./timers.js";
 
 const CALENDAR_DAYS = 7;
@@ -22,6 +24,8 @@ const DARK_PULSE_MS = 10 * 60_000; // dark for the night: only look for a new ve
 const STALE_MS = 20_000; // a touch refreshes the lists and Spotify if they're older than this
 const TOMORROW_WEATHER_FROM = 20; // from 20:00 the header shows tomorrow's weather
 const REQUEST_TIMEOUT = 20_000;
+const BEDTIME = [21, 6]; // after "god natt" between these hours the screen goes dark at once
+const SOON_MIN = 90; // "in 25 min" is shown for what starts within this
 const LINGER_MS = 4_000; // a ticked item stays in place briefly so a wrong tap is easy to undo
 
 const STRINGS = {
@@ -77,6 +81,15 @@ const STRINGS = {
     timerNames: ["Pasta", "Eggs", "Rice", "Potatoes", "Oven", "Tea", "Screen time", "Tidy up"],
     timerNote: (name) => `It rings on this screen.${name ? ` You can also say “${name}, timer 10 minuter”.` : ""}`,
     tileDid: { hide: "hidden", fold: "folded", show: "showing" },
+    reminder: (at) => `Reminder ${at}`, timeFor: (names) => (names ? `Time for: ${names}` : "Time's up!"),
+    inMinutes: (n) => `in ${n} min`, shopOrder: "Sort by aisle", inShopOrder: (list) => `${list} is sorted by aisle`, shopAll: "Shop for all of them",
+    ourDay: "Our day", readAloud: "Read aloud", goodMorning: (name) => `Good morning${name && `, ${name}`}!`, goodNight: (name) => `Good night${name && `, ${name}`}!`,
+    nightsTo: (n, what) => (n === 0 ? `Today: ${what}` : `${n} night${n === 1 ? "" : "s"} to ${what}`), christmasEve: "Christmas Eve",
+    wear: { overall: "snowsuit", wool: "wool underneath", rain: "rain clothes", boots: "wellies", under: "warm layers", warm: "warm jacket",
+      jacket: "light jacket", jumper: "jumper", cool: "cool clothes", hat: "hat", mittens: "mittens", sunhat: "sun hat", sunscreen: "sunscreen" },
+    help: "What can I say?", forExample: (text) => `e.g. “${text}”`, sayFirst: (name) => `Say “${name}” first, or tap the microphone. It understands Swedish.`,
+    helpGroups: { lists: "Lists", calendar: "Calendar", plan: "Who does what", dinner: "Dinner", timer: "Timers and reminders", ask: "Anything else",
+      split: "Split", screen: "The screen", day: "Our day" },
   },
   sv: {
     calendar: "Kalender", agenda: "Schema", today: "Idag", tomorrow: "Imorgon", allDay: "Heldag",
@@ -130,6 +143,15 @@ const STRINGS = {
     timerNames: ["Pasta", "Ägg", "Ris", "Potatis", "Ugnen", "Te", "Skärmtid", "Städa"],
     timerNote: (name) => `Det ringer på den här skärmen.${name ? ` Du kan också säga ”${name}, timer 10 minuter”.` : ""}`,
     tileDid: { hide: "gömd", fold: "minimerad", show: "framme" },
+    reminder: (at) => `Påminnelse ${at}`, timeFor: (names) => (names ? `Dags: ${names}` : "Nu är det dags!"),
+    inMinutes: (n) => `om ${n} min`, shopOrder: "Butiksordning", inShopOrder: (list) => `${list} står i butiksordning`, shopAll: "Handla till alla",
+    ourDay: "Vår dag", readAloud: "Läs upp", goodMorning: (name) => `God morgon${name && `, ${name}`}!`, goodNight: (name) => `God natt${name && `, ${name}`}!`,
+    nightsTo: (n, what) => (n === 0 ? `Idag: ${what}` : `${n} ${n === 1 ? "natt" : "nätter"} till ${what}`), christmasEve: "julafton",
+    wear: { overall: "overall", wool: "ull under", rain: "regnkläder", boots: "stövlar", under: "varmt under", warm: "varm jacka",
+      jacket: "tunn jacka", jumper: "tröja", cool: "svala kläder", hat: "mössa", mittens: "vantar", sunhat: "solhatt", sunscreen: "solkräm" },
+    help: "Vad kan jag säga?", forExample: (text) => `t.ex. ”${text}”`, sayFirst: (name) => `Säg ”${name}” först, eller tryck på mikrofonen.`,
+    helpGroups: { lists: "Listor", calendar: "Kalender", plan: "Vem gör vad", dinner: "Middag", timer: "Timer och påminnelser", ask: "Fråga om vad som helst",
+      split: "Split", screen: "Skärmen", day: "Vår dag" },
   },
 };
 
@@ -166,6 +188,7 @@ function makeFormats(locale) {
     date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "long" }),
     shortDate: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }),
     weekdayDate: new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "short" }),
+    list: new Intl.ListFormat(locale, { type: "conjunction" }),
   };
 }
 
@@ -334,7 +357,8 @@ function tickClock() {
     loadCalendar();
   }
   state.dayKey = dayKey;
-  tickNight(now, isTiming() ? null : state.config.night, state.lastTouch, t.wake, () => nightLines(now));
+  if (state.asleep && now.getHours() >= BEDTIME[1] && now.getHours() < BEDTIME[0]) state.asleep = false;
+  tickNight(now, needsScreen() ? null : state.asleep ? BEDTIME : state.config.night, state.lastTouch, t.wake, () => nightLines(now));
   if (Date.now() - state.lastTouch > BACK_TO_TODAY_MS) {
     if (state.wholeWeek) { state.wholeWeek = false; renderCalendar(); }
     if (state.weekOffset) showWeek(0);
@@ -380,6 +404,7 @@ function nightLines(now) {
 // Somebody touched the screen or spoke to it.
 function stirred() {
   state.lastTouch = Date.now();
+  state.asleep = false;
   if (isDark()) tickClock(); // lights up at once
 }
 
@@ -447,6 +472,7 @@ function eventRow(event, dayStart, dayEnd, now, color) {
     else if (event.e > event.s) detail = `–${fmt.time.format(event.e)}`;
   }
   const classes = ["event"];
+  const minutes = Math.ceil((event.s - now) / 60_000);
   if (coversDay) classes.push("allday");
   if (!coversDay && event.e <= now) classes.push("past");
   if (!coversDay && event.s <= now && now < event.e) classes.push("now");
@@ -455,6 +481,7 @@ function eventRow(event, dayStart, dayEnd, now, color) {
     h("span", { class: "when" }, when, detail && h("small", {}, detail)),
     h("span", { class: "what" },
       h("span", { class: "title" }, event.title || t.noTitle),
+      !coversDay && minutes > 0 && minutes <= SOON_MIN && h("span", { class: "soon" }, t.inMinutes(minutes)),
       event.location && h("span", { class: "where" }, event.location.split(",")[0])));
 }
 
@@ -540,13 +567,22 @@ function calendarSummary() {
   return `${[day, time].filter(Boolean).join(" ")} · ${next.title || t.noTitle}`;
 }
 
+// "Julafton", unless that's in the calendar already.
+function dayNames(date, events) {
+  if (document.documentElement.lang !== "sv") return [];
+  const there = events.map((e) => (e.title || "").toLowerCase());
+  return namedDays(date).filter((name) => !there.some((title) => title.includes(name.toLowerCase())));
+}
+
 function agendaDay({ i, dayStart, dayEnd, events }, now, colorOf) {
   const name = i === 0 ? t.today : i === 1 ? t.tomorrow : cap(fmt.weekday.format(dayStart));
   const date = i === 0 ? cap(fmt.weekdayDate.format(dayStart)) : i === 1 ? shortDay(isoDay(dayStart)).toLowerCase() : fmt.shortDate.format(dayStart);
   const weekend = dayStart.getDay() === 0 || dayStart.getDay() === 6;
   const forecast = i > 0 && forecastFor(isoDay(dayStart)); // today's is in the header
+  const names = dayNames(dayStart, events);
   return h("div", { class: `day${i === 0 ? " today" : ""}${weekend ? " weekend" : ""}` },
-    h("div", { class: "day-head" }, h("span", { class: "day-name" }, name), h("span", { class: "day-date" }, date),
+    h("div", { class: "day-head" }, h("span", { class: "day-name" }, name),
+      h("span", { class: "day-date" }, date, names.length > 0 && h("b", {}, ` · ${names.join(" · ")}`)),
       forecast && h("span", { class: "day-weather" }, `${weatherIcon(forecast.code)} ${degrees(forecast.max)}`)),
     events.length
       ? h("ul", { class: "events" }, events.map((e) => eventRow(e, dayStart, dayEnd, now, colorOf(e))))
@@ -1030,6 +1066,7 @@ function renderTrips() {
 // Until the afternoon the tile is about today; from 17:00, once everyone's picked up, about tomorrow.
 
 const PLAN_TURNS = 17;
+const OUT_BY = 10; // by then everybody has got dressed
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 let planWrites = Promise.resolve(); // one at a time, so two quick taps don't overwrite each other
 let planPending = 0;
@@ -1097,6 +1134,14 @@ function planDay() {
   return shown;
 }
 
+// What a child needs outdoors that day, for what's left of it.
+function wearFor(iso) {
+  const hours = ((state.weather && state.weather.hours) || []).filter((x) => x.time.startsWith(iso));
+  return clothes(hours, iso === isoDay(new Date()) ? new Date().getHours() : 0);
+}
+
+const wearText = (ids) => cap(fmt.list.format(ids.map((id) => t.wear[id])));
+
 // "08:00 Förskola", the next thing that day with a time.
 function firstUp(iso) {
   const [first] = ((state.calendar && state.calendar.events) || [])
@@ -1116,12 +1161,13 @@ function renderPlan() {
     const chosen = planFields().some(([field]) => planValue(day, field));
     const first = firstUp(iso);
     const forecast = forecastFor(iso);
+    const wear = day.free || (isToday && new Date().getHours() >= OUT_BY) ? [] : wearFor(iso);
     $("plan").replaceChildren(
       day.free && !chosen ? h("div", { class: "plan-free" }, t.freeDay)
         : h("div", { class: "plan-fields" }, planFields().map((f) => planChoice(day, f))),
       h("div", { class: "plan-foot" },
         forecast && h("span", {}, `${weatherIcon(forecast.code)} ${degrees(forecast.min)} – ${degrees(forecast.max)}`,
-          (forecast.rainChance || 0) >= 30 && ` · ☔ ${forecast.rainChance}%`),
+          wear.length ? h("span", { class: "plan-wear" }, ` · ${wearText(wear)}`) : (forecast.rainChance || 0) >= 30 && ` · ☔ ${forecast.rainChance}%`),
         first && h("span", { class: "plan-first" }, `${t.firstUp}: ${first}`)));
   }
   if (!$("voice-sheet").hidden && document.querySelector(".plan-days")) renderPlanSheet();
@@ -1157,6 +1203,112 @@ function openPlan() {
   renderPlanSheet();
 }
 
+// ---------- our day, in pictures (day.js) ----------
+
+const AFTER_PICKUP = 15; // what starts from this hour on comes after the pick-up
+const NIGHTS_AHEAD = 14; // how long before a trip its nights are counted
+const MOONS = 7; // more than this are only a number
+const MOST_EVENTS = 4;
+const PEOPLE_COLORS = ["#c8581f", "#2f7d95"];
+
+// kind: "morning" (today), "night" (tomorrow, and then it's time to sleep), or nothing: the day the plan tile is about.
+function openDay(kind = "") {
+  const now = new Date();
+  const shown = kind === "morning" ? startOfDay(now) : kind === "night" ? addDays(now, now.getHours() < 12 ? 0 : 1) : planDay();
+  const name = (state.config.child && state.config.child.name) || "";
+  const greeting = kind === "morning" ? t.goodMorning(name) : kind === "night" ? t.goodNight(name) : "";
+  const names = dayNames(shown, []);
+  const said = names.filter((day) => !namePictures(day).length && !day.endsWith("börjar")).map(lowerFirst);
+  const day = daysFromToday(shown) === 0 ? "Idag" : "Imorgon";
+  const steps = daySteps(shown, day);
+  const head = `${kind ? `${kind === "morning" ? "God morgon" : "God natt"}${name && ` ${name}`}! ` : ""}${day} är det ${
+    svList([SV_WEEKDAY.format(shown), ...said])}.`;
+  const readAll = async () => {
+    hush();
+    const finished = await speak([head, ...steps.map((step) => step.say), kind === "night" && "Sov gott!"].filter(Boolean), (i) => pointAt(i - 1));
+    if (finished) pointAt(-1);
+  };
+  showDay({
+    title: greeting || (daysFromToday(shown) === 0 ? t.today : t.tomorrow), date: shown, words: t, steps,
+    sub: join(" · ", cap(fmt.weekdayDate.format(shown)), ...names),
+    again: () => { unlockSpeech(); readAll(); },
+    read: async (step) => {
+      unlockSpeech();
+      hush();
+      pointAt(steps.indexOf(step));
+      if (await speak(step.say)) pointAt(-1);
+    },
+    closed: () => {
+      hush();
+      const hour = new Date().getHours();
+      if (kind !== "night" || (hour < BEDTIME[0] && hour >= BEDTIME[1])) return;
+      Object.assign(state, { asleep: true, lastTouch: 0 });
+      tickClock();
+    },
+  });
+  return readAll();
+}
+
+function daySteps(shown, day) {
+  const iso = isoDay(shown);
+  const steps = [];
+  const add = (pictures, text, say, more = {}) => steps.push({ pictures: [pictures].flat(), text, say, ...more });
+
+  const events = familyEvents(shown);
+  for (const name of dayNames(shown, events)) {
+    if (namePictures(name).length) add(namePictures(name), name, `${day === "Idag" ? "Det" : "Då"} är ${day === "Idag" ? "" : "det "}${lowerFirst(name)}!`);
+  }
+
+  const forecast = forecastFor(iso);
+  if (forecast) {
+    add(weatherIcon(forecast.code), degrees(forecast.max), `${day} blir det ${weatherSv(forecast.code)} och ${round(forecast.max)} grader ute.`);
+  }
+  const wear = wearFor(iso);
+  if (wear.length) add(clothesPictures(wear), wearText(wear), `Då behövs ${svList(wear.map((id) => STRINGS.sv.wear[id]))}.`);
+
+  const planned = (state.plan || []).find((d) => d.date === iso);
+  const people = Object.keys(state.config.plan || {});
+  const person = (id, does, svDoes) => {
+    if (!people.includes(id)) return;
+    const called = cap(((state.config.child && state.config.child.says) || {})[id] || state.config.plan[id]);
+    add([], does(called), `${called} ${svDoes}.`, { letter: called[0], color: PEOPLE_COLORS[people.indexOf(id)] });
+  };
+  if (planned && planned.free && !planned.drop) add("🏠", t.freeDay, `${day} är det ledigt.`);
+
+  const later = events.filter((event) => !event.whole && event.s.getHours() >= AFTER_PICKUP);
+  const show = (event) => add(eventPicture(event.title || ""), join(" ", !event.whole && fmt.time.format(event.s), event.title || t.noTitle),
+    `${event.title || "Något"}${event.whole ? "" : `, ${svTime(event.s)}`}.`);
+  events.filter((event) => event.whole).forEach(show);
+  if (planned) person(planned.drop, t.dropsOff, "lämnar");
+  events.filter((event) => !event.whole && !later.includes(event)).forEach(show);
+  if (planned) person(planned.pickup, t.picksUp, "hämtar");
+  later.forEach(show);
+
+  const dinner = (state.dinners || []).find((dish) => dish.date === iso);
+  if (dinner) add(dishPicture(dinner.title), dinner.title, `Till middag blir det ${lowerFirst(dinner.title)}.`);
+
+  const nights = (n, picture, what, say) => add(n > 0 && n <= MOONS ? Array(n).fill("🌙") : picture, t.nightsTo(n, what), say);
+  const sleeps = (n) => (n === 1 ? "en natt" : `${n} nätter`);
+  const trip = (state.trips || []).find((next) => daysFromToday(new Date(next.start)) >= 0);
+  const until = trip ? daysFromToday(new Date(trip.start)) : NIGHTS_AHEAD + 1;
+  if (until <= NIGHTS_AHEAD) {
+    nights(until, tripIcons(trip.modes), tripPlace(trip), until ? `Om ${sleeps(until)} åker vi till ${tripPlace(trip)}.` : `Idag åker vi till ${tripPlace(trip)}!`);
+  }
+  const now = new Date();
+  const toChristmas = 24 - now.getDate();
+  if (now.getMonth() === 11 && toChristmas > 0) nights(toChristmas, "🎄", t.christmasEve, `Det är ${sleeps(toChristmas)} kvar till julafton.`);
+  return steps;
+}
+
+// What's still to come that day in the family's own calendar (DEFAULT_CALENDAR; everybody's if it isn't set).
+function familyEvents(shown) {
+  const data = state.calendar;
+  if (!data || data.offset) return [];
+  const family = data.calendars.find((calendar) => calendar.name === state.config.defaultCalendar);
+  return eventsOn(dated(data.events), shown, addDays(shown, 1))
+    .filter((event) => (!family || event.calendar === family.id) && event.e > new Date()).slice(0, MOST_EVENTS);
+}
+
 // ---------- dinner: tonight and the next few, suggested ----------
 
 async function loadDinners() {
@@ -1177,14 +1329,15 @@ function dinnerDay(date) {
 const shortDay = (date) => { const d = parseWhen(date, true); return `${cap(fmt.shortWeekday.format(d))} ${fmt.shortDate.format(d)}`; };
 
 function dinnerButtons(dish) {
-  const busy = state.dinnerBusy === dish.date;
+  const busy = dinnerIsBusy(dish);
   return h("div", { class: "dinner-buttons" },
     h("button", { type: "button", class: "tile-button", disabled: busy, onclick: () => swapDinner(dish) }, busy ? "…" : `↻ ${t.swap}`),
-    h("button", { type: "button", class: "tile-button", disabled: busy || dish.shopped, onclick: () => shopForDinner(dish) },
+    h("button", { type: "button", class: "tile-button", disabled: busy || dish.shopped, onclick: () => shopFor([dish]) },
       dish.shopped ? `✓ ${t.shopped}` : `🛒 ${t.shop}`));
 }
 
 const comingDinners = () => (state.dinners || []).filter((d) => d.date >= isoDay(new Date()));
+const dinnerIsBusy = (dish) => state.dinnerBusy === dish.date || state.dinnerBusy === "all";
 
 function dinnerSummary() {
   const [next] = comingDinners();
@@ -1194,16 +1347,18 @@ function dinnerSummary() {
 function renderDinners() {
   const dishes = comingDinners();
   $("dinner-panel").hidden = !dishes.length;
+  const unshopped = dishes.filter((dish) => !dish.shopped);
   $("dinner").replaceChildren(...dishes.map((dish, i) => {
-    const busy = state.dinnerBusy === dish.date;
+    const busy = dinnerIsBusy(dish);
     return h("div", { class: `dish${i ? "" : " next"}` },
       h("button", { type: "button", class: "dish-open", onclick: () => openDinner(dish) },
         h("span", { class: "dish-day" }, i ? shortDay(dish.date) : dinnerDay(dish.date)),
         h("span", { class: "dish-title" }, dish.title)),
       h("button", { type: "button", class: "dish-button", disabled: busy, "aria-label": t.swap, onclick: () => swapDinner(dish) }, busy ? "…" : "↻"),
       h("button", { type: "button", class: "dish-button", disabled: busy || dish.shopped, "aria-label": dish.shopped ? t.shopped : t.shop,
-        onclick: () => shopForDinner(dish) }, dish.shopped ? "✓" : "🛒"));
-  }));
+        onclick: () => shopFor([dish]) }, dish.shopped ? "✓" : "🛒"));
+  }), unshopped.length > 1 ? h("button", { type: "button", class: "more-days", disabled: !!state.dinnerBusy, onclick: () => shopFor(unshopped) },
+    `🛒 ${t.shopAll}`) : "");
   arrangeSoon();
 }
 
@@ -1215,14 +1370,14 @@ function openDinner(dish) {
   keepSheet(COOKING_MS);
 }
 
-async function dinnerAction(dish, path, done) {
+async function dinnerAction(dish, all, path, body, done) {
   const open = !!document.querySelector(".recipe") && !$("voice-sheet").hidden;
-  state.dinnerBusy = dish.date;
+  state.dinnerBusy = all ? "all" : dish.date;
   renderDinners();
   if (open) openDinner(dish);
   let result = null;
   try {
-    result = await api(`/api/dinners/${dish.date}/${path}`, { method: "POST", body: JSON.stringify({ wish: "" }), timeout: 120_000 });
+    result = await api(`/api/dinners/${path}`, { method: "POST", body: JSON.stringify(body), timeout: 120_000 });
   } catch (err) {
     toast(err.message || t.saveFailed);
   }
@@ -1235,19 +1390,21 @@ async function dinnerAction(dish, path, done) {
 }
 
 function swapDinner(dish) {
-  return dinnerAction(dish, "swap", (fresh) => {
+  return dinnerAction(dish, false, `${dish.date}/swap`, { wish: "" }, (fresh) => {
     state.dinners = state.dinners.map((d) => (d.date === fresh.date ? fresh : d));
   });
 }
 
-function shopForDinner(dish) {
-  return dinnerAction(dish, "shop", ({ list, list_id: listId, items, ids, ticked }) => {
-    state.dinners = state.dinners.map((d) => (d.date === dish.date ? { ...d, shopped: true } : d));
+// What these dinners need goes on the shopping list, each thing once.
+function shopFor(dishes) {
+  const wanted = dishes.map((dish) => dish.date);
+  return dinnerAction(dishes[0], dishes.length > 1, "shop", { days: wanted }, ({ days, list, list_id: listId, items, ids, ticked }) => {
+    state.dinners = state.dinners.map((d) => (days.includes(d.date) ? { ...d, shopped: true } : d));
     loadLists();
     if (!items.length) { toast(t.nothingToBuy); return; }
     toast(t.onList(items.length, list), { label: t.undo, run: async () => {
       try {
-        await api(`/api/dinners/${dish.date}/shop/undo`, { method: "POST", body: JSON.stringify({ list_id: listId, ids, ticked }) });
+        await api("/api/dinners/shop/undo", { method: "POST", body: JSON.stringify({ days, list_id: listId, ids, ticked }) });
       } catch {
         toast(t.saveFailed);
       }
@@ -1533,6 +1690,23 @@ async function moveItem(list, item, afterId) {
   renderLists();
 }
 
+// In the order things come in the shop; or, to undo that, in the order of these ids.
+async function orderList(list, ids = null) {
+  let before = null;
+  state.pendingWrites++;
+  try {
+    const { before: was, ...updated } = await api(`/api/lists/${encodeURIComponent(list.id)}/order`, { method: "PUT", body: JSON.stringify({ ids }) });
+    replaceList(updated);
+    before = was;
+  } catch {
+    toast(t.saveFailed);
+  } finally {
+    state.pendingWrites--;
+    renderLists();
+  }
+  if (before && !ids) toast(t.inShopOrder(list.title), { label: t.undo, run: () => orderList(list, before) });
+}
+
 function listPanel(key) {
   let entry = listPanels.get(key);
   if (entry) return entry;
@@ -1639,16 +1813,18 @@ function renderLists() {
         ? h("ul", { class: "items" }, open.map((it) => itemButton(list, it)))
         : h("div", { class: "empty" }, t.allDone),
     ];
+    const toggle = done.length > 0 && h("button", {
+      type: "button",
+      class: "done-toggle",
+      onclick: () => {
+        if (showDone) state.showChecked.delete(list.id);
+        else state.showChecked.add(list.id);
+        renderLists();
+      },
+    }, showDone ? t.hideChecked : t.checked(done.length));
+    const sort = list.sortable && h("button", { type: "button", class: "done-toggle", onclick: () => orderList(list) }, `⇅ ${t.shopOrder}`);
+    if (toggle || sort) children.push(h("div", { class: "list-foot" }, toggle, sort));
     if (done.length) {
-      children.push(h("button", {
-        type: "button",
-        class: "done-toggle",
-        onclick: () => {
-          if (showDone) state.showChecked.delete(list.id);
-          else state.showChecked.add(list.id);
-          renderLists();
-        },
-      }, showDone ? t.hideChecked : t.checked(done.length)));
       if (showDone) children.push(h("ul", { class: "items" }, done.map((it) => itemButton(list, it))));
     }
     entry.body.replaceChildren(...children);
@@ -1742,6 +1918,7 @@ function wakeAt(text) {
 
 // What follows the wake word, without the punctuation after it.
 const afterWake = (text, at) => text.slice(at.end).replace(/^[\s,.:!?]+/, "").trim();
+const beforeWake = (text, at) => text.slice(0, at.start).replace(/[\s,.:!?]+$/, "").trim(); // "god morgon, ASCA"
 
 // Of Safari's guesses for one stretch of speech, the first that contains the wake word, else its best guess.
 function bestGuess(result) {
@@ -1760,9 +1937,9 @@ const RETRY_MS = [1000, 3000, 10_000, 30_000]; // when the microphone can't be o
 // are read out together when the queue is empty and nobody is in the middle of a new command; only then
 // does it stop listening, so it doesn't hear itself.
 const voice = { recognizer: null, mode: null, busy: false, speaking: 0, jobs: [], awaitingUntil: 0, hearingUntil: 0,
-  handsFree: false, needsTap: false, retries: 0, hushedAt: 0 };
+  handsFree: false, needsTap: false, retries: 0, hushedAt: 0, hushes: 0 };
 // What this page can show or do by itself; older pages aren't offered it.
-const CAN = ["tick", "look_up", "timer", "screen"];
+const CAN = ["tick", "look_up", "timer", "screen", "sort", "shop", "remind"];
 
 function voiceBubble(text, kind = "") {
   const el = $("voice-bubble");
@@ -1888,7 +2065,62 @@ function listen(mode) {
     voiceProblem(t.voiceFailed, `start-failed: ${err && err.name}`);
   }
   renderVoiceButtons();
-  if (mode === "once") voiceBubble(t.listening, "listening");
+  if (mode === "once") voiceBubble(`${t.listening} ${t.forExample(nextExample())}`, "listening");
+}
+
+// ---- what the page answers by itself, at once and without asking Claude ----
+
+const BY_ITSELF = [
+  [/^(?:hej )?(?:god ?morgon|god ?morron|gomorron|godmorgon)$/, () => openDay("morning")],
+  [/^(?:hej )?(?:god ?natt|sov gott|gonatt)$/, () => openDay("night")],
+  [/^(?:(?:visa|läs|läs upp|berätta om) )?vår dag$/, () => openDay()],
+  [/^(?:vad|vilka kommandon) kan (?:du|man|jag|vi)(?: (?:göra|säga|fråga|fråga om|be om|fråga dig|säga till dig))?$|^hjälp(?: mig)?$/, () => {
+    showHelp();
+    return speak("Det här är några saker du kan säga.");
+  }],
+];
+
+function byItself(said) {
+  const name = (state.config.child && state.config.child.name) || "";
+  const words = said.toLowerCase().replace(/[^a-zåäöéü0-9 ]/g, " ").split(/\s+/)
+    .filter((word) => word && word !== name.toLowerCase()).join(" ").replace(/ (?:alla|allihopa?|familjen|på er|på dig)$/, "");
+  return BY_ITSELF.find(([pattern]) => pattern.test(words));
+}
+
+// Examples for the card, and one at a time while it listens. The people's and the wake word's own names are put in.
+const EXAMPLES = {
+  lists: ["lägg till mjölk och bröd på inköpslistan", "vi har köpt mjölk", "vad står på inköpslistan", "sortera inköpslistan"],
+  calendar: ["fotboll imorgon klockan 12", "när är tandläkaren", "vad händer på lördag"],
+  plan: ["ONE lämnar och TWO hämtar imorgon", "TWO jobbar hemma på fredag", "vem hämtar på torsdag"],
+  dinner: ["vad blir det till middag", "vi äter tacos på fredag", "handla till alla middagar"],
+  timer: ["timer 10 minuter till pastan", "två minuter till", "påminn oss klockan 8 om matsäcken"],
+  ask: ["hur blir vädret imorgon", "hur länge ska ägg koka", "ge mig ett recept på pannkakor"],
+  split: ["ONE betalade 200 kronor på Ica"],
+  screen: ["göm middagen", "visa fem dagar i kalendern", "ångra"],
+  day: ["god morgon", "god natt"],
+};
+const HELP_ICONS = { lists: "🛒", calendar: "📅", plan: "👋", dinner: "🍽️", timer: "⏱", ask: "💬", split: "💰", screen: "🖥️", day: "🧸" };
+
+function examples() {
+  const { plan, split, dinners, keep } = state.config;
+  const [one, two] = Object.values(plan || split || {});
+  const there = { lists: keep && keep.lists.length, plan, split, dinner: dinners, calendar: true, timer: true, ask: true, screen: true, day: true };
+  return Object.entries(EXAMPLES).filter(([group]) => there[group])
+    .map(([group, lines]) => [group, lines.map((line) => line.replace("ONE", one).replace("TWO", two))]);
+}
+
+function showHelp() {
+  showSheet(t.help, h("div", { class: "help" },
+    h("p", {}, t.sayFirst(state.config.assistant.name)),
+    h("div", { class: "help-groups" }, examples().map(([group, lines]) => h("section", {},
+      h("h3", {}, `${HELP_ICONS[group]} ${t.helpGroups[group]}`), h("ul", {}, lines.map((line) => h("li", {}, `”${line}”`))))))));
+  $("voice-sheet").classList.add("wide");
+}
+
+let exampleAt = 0;
+function nextExample() {
+  const all = examples().flatMap(([, lines]) => lines[exampleAt % lines.length]);
+  return all[exampleAt++ % all.length];
 }
 
 // While a timer rings, "stopp" or "tack" is enough, without the wake word, and as soon as it's heard. The same words
@@ -1914,11 +2146,11 @@ function onHeard(transcript, mode) {
   if (wake) stirred();
   if (mode === "once") {
     stopListening();
-    runCommand(wake ? afterWake(said, wake) : said);
+    runCommand(wake ? afterWake(said, wake) || beforeWake(said, wake) : said);
     return;
   }
   if (wake) {
-    const command = afterWake(said, wake);
+    const command = afterWake(said, wake) || (byItself(beforeWake(said, wake)) ? beforeWake(said, wake) : "");
     if (command) runCommand(command);
     else {
       voice.awaitingUntil = Date.now() + AWAIT_COMMAND_MS;
@@ -1960,6 +2192,7 @@ function keepSheet(ms = sheetStays) {
 }
 
 function showSheet(title, ...body) {
+  $("voice-sheet").classList.remove("wide");
   $("vs-title").textContent = title;
   $("vs-body").replaceChildren(...body.filter(Boolean));
   $("vs-timers").textContent = isTiming() ? `⏱ ${timerSummary()}` : "";
@@ -2053,6 +2286,7 @@ const ACTIONS = {
     say: ({ items, missing = [] }) => `Jag har bockat av ${svList(items.map(lowerFirst))}.${
       missing.length ? ` Jag hittar inte ${svList(missing.map(lowerFirst))}.` : ""}`,
   },
+  list_sorted: { changes: yes, text: ({ list }) => t.inShopOrder(list), say: ({ list }) => `${list} står nu i butiksordning.` },
   list_read: { text: ({ list }) => t.looked(list), show: showItems },
   day: {
     text: ({ date, days }) => join(" ", `${t.calendar}:`, dayName(date), days > 1 && `– ${dayName(isoDay(addDays(parseWhen(date, true), days - 1)))}`),
@@ -2076,6 +2310,12 @@ const ACTIONS = {
     changes: yes,
     text: ({ date, title }) => `${dinnerDay(date)}: ${title} → ${t.dinner}`,
     say: ({ date, title }) => `${svDay(date)} blir det ${lowerFirst(title)}.`,
+  },
+  dinner_shop: {
+    changes: ({ items }) => items.length > 0,
+    text: ({ items, list }) => (items.length ? `🛒 ${t.onList(items.length, list)}` : t.nothingToBuy),
+    say: ({ items, list }) => (items.length ? `${items.length === 1 ? "En vara" : `${items.length} varor`} är tillagda på ${list}.`
+      : `Allt som behövs står redan på ${list}.`),
   },
   day_plan: {
     changes: yes,
@@ -2109,7 +2349,7 @@ const ACTIONS = {
   },
   timer: {
     changes: ({ action }) => action !== "check",
-    text: ({ action, seconds, label }) => join(" · ", `⏱ ${action === "start" ? timerLength(seconds)
+    text: ({ action, seconds, label, at }) => join(" · ", `⏱ ${at ? t.reminder(reminderAt(at)) : action === "start" ? timerLength(seconds)
       : action === "add" ? `+${timerLength(seconds)}` : t.timerDid[action]}`, label && cap(label)),
     run: timerByVoice,
   },
@@ -2220,6 +2460,7 @@ async function showForecast({ date }) {
   const now = new Date();
   const hours = data.hours.filter((x) => x.time.startsWith(date) && Number(x.time.slice(11, 13)) % 3 === 0
     && (!today || Number(x.time.slice(11, 13)) > now.getHours()));
+  const wear = wearFor(date);
   showSheet(`${dayName(date)} · ${data.place}`,
     h("div", { class: "sheet-weather" },
       h("span", { class: "weather-icon" }, today ? weatherIcon(data.now.code, data.now.isDay) : weatherIcon(day.code)),
@@ -2231,7 +2472,8 @@ async function showForecast({ date }) {
     hours.length > 0 && h("div", { class: "sheet-hours" }, hours.map((x) => h("div", { class: "weather-hour" },
       h("div", { class: "h" }, x.time.slice(11, 13)),
       h("div", { class: "i" }, weatherIcon(x.code, x.isDay)),
-      h("div", {}, degrees(x.temp))))));
+      h("div", {}, degrees(x.temp))))),
+    wear.length > 0 && h("p", { class: "sheet-wear" }, wearText(wear)));
   keepSheet(GLANCE_MS);
   const parts = today
     ? [`Just nu är det ${round(data.now.temp)} grader och ${weatherSv(data.now.code)} i ${data.place}.`,
@@ -2239,10 +2481,20 @@ async function showForecast({ date }) {
     : [`${svDay(date)} i ${data.place} blir det ${weatherSv(day.code)}, mellan ${round(day.min)} och ${round(day.max)} grader.`];
   if ((day.rainChance ?? 0) >= 30) parts.push(`Det är ${day.rainChance} procents risk för regn.`);
   if ((day.wind ?? 0) >= 10) parts.push(`Det blåser upp till ${round(day.wind)} meter per sekund.`);
+  if (wear.length) parts.push(`Det är väder för ${svList(wear.map((id) => STRINGS.sv.wear[id]))}.`);
   return parts.join(" ");
 }
 
-function timerByVoice({ action, seconds, label }, heardAt) {
+// "08:00", or "Imorgon 08:00"
+const reminderAt = (at) => join(" ", daysFromToday(new Date(at)) === 1 && t.tomorrow.toLowerCase(), fmt.time.format(new Date(at)));
+
+function timerByVoice({ action, seconds, label, at }, heardAt) {
+  if (at) {
+    const when = new Date(at);
+    const about = label ? `: ${lowerFirst(label)}` : "";
+    return { undo: remindAt(when, cap(label)),
+      say: `Påminnelse ${daysFromToday(when) === 1 ? "imorgon " : ""}${svTime(when)}${about}.` };
+  }
   const which = () => (runningTimers().length > 1
     ? `Vilken timer menar du: ${svList(runningTimers().map((timer) => timer.label || `den på ${svLength(timer.of)}`), "eller")}?`
     : "Ingen timer är igång.");
@@ -2310,17 +2562,29 @@ function say(text) {
   });
 }
 
+// Lines are read one after the other, and `reading` hears which one. False if it was hushed.
 // It doesn't listen while it speaks, so it doesn't hear itself.
-async function speak(text) {
+async function speak(lines, reading = () => {}) {
+  const hushes = voice.hushes;
   voice.speaking++;
   stopListening();
   try {
-    await say(text);
+    for (const [i, line] of [lines].flat().entries()) {
+      if (hushes !== voice.hushes) break;
+      reading(i);
+      await say(line);
+    }
     await sleep(200);
+    return hushes === voice.hushes;
   } finally {
     voice.speaking--;
     resumeHandsFree();
   }
+}
+
+function hush() {
+  voice.hushes++;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
 
 function runCommand(text) {
@@ -2369,6 +2633,12 @@ async function runJobs() {
 
 // Run one command; returns what to read out.
 async function runJob(job) {
+  const here = byItself(job.text);
+  if (here) {
+    dropJob(job); // what it opens is the answer
+    await here[1]();
+    return [];
+  }
   job.state = "working";
   renderJobs();
   const spoken = [];
@@ -2382,10 +2652,10 @@ async function runJob(job) {
     for (const action of result.done) {
       const kind = ACTIONS[action.type];
       if (!kind) continue;
-      const here = kind.run ? kind.run(action, job.at) : {};
-      if (here.failed) { failed.push(here.failed); continue; }
-      if (here.undo) undos.push(here.undo);
-      const said = here.say || (kind.show ? await kind.show(action) : kind.say(action));
+      const did = kind.run ? kind.run(action, job.at) : {};
+      if (did.failed) { failed.push(did.failed); continue; }
+      if (did.undo) undos.push(did.undo);
+      const said = did.say || (kind.show ? await kind.show(action) : kind.say(action));
       lines.push(said.nothing || kind.text(action));
       glances += !!kind.show && !said.nothing;
       spoken.push({ text: said.nothing || said, changed: !!kind.changes && kind.changes(action) });
@@ -2483,7 +2753,7 @@ async function showVoiceLog() {
         showVoiceLog();
       },
     }, t.undo));
-  showSheet(t.voiceLog, entries.length
+  showSheet(t.voiceLog, h("button", { type: "button", class: "tile-button", onclick: showHelp }, `💬 ${t.help}`), entries.length
     ? h("ul", { class: "voice-log" }, entries.map(row))
     : h("div", { class: "empty" }, t.noVoiceLog));
 }
@@ -2502,7 +2772,7 @@ function setUpVoice() {
   voice.on = true;
   $("mic").addEventListener("click", () => {
     unlockSpeech();
-    if (voice.speaking) speechSynthesis.cancel(); // it was reading something out: listen instead
+    if (voice.speaking) hush(); // it was reading something out: listen instead
     if (voice.mode === "once") { stopListening(); resumeHandsFree(); } else listen("once");
   });
   $("hands-free").addEventListener("click", () => {
@@ -2540,10 +2810,15 @@ function setUpVoice() {
 
 function placeTimers() {
   setUpTimers({
-    panel: $("timers-panel"), words: () => t, changed: arrangeSoon, rings: stirred,
+    panel: $("timers-panel"), words: () => t, changed: arrangeSoon,
+    rings: () => { stirred(); if (dayIsShown()) closeDay(); },
     talking: () => voice.speaking > 0 || beingSpokenTo(),
-    announce: async (names) => { if (!voice.busy) await speak(names.length ? `${svList(names)}: tiden är ute.` : "Tiden är ute."); },
-    quiet: () => { if (voice.speaking && !voice.busy) speechSynthesis.cancel(); },
+    clock: (at) => (daysFromToday(at) === 1 ? `${t.tomorrow} ${fmt.time.format(at)}` : fmt.time.format(at)),
+    announce: async (names, reminded) => {
+      if (voice.busy) return;
+      await speak(reminded ? `Påminnelse${names.length ? `: ${svList(names.map(lowerFirst))}` : ""}.` : names.length ? `${svList(names)}: tiden är ute.` : "Tiden är ute.");
+    },
+    quiet: () => { if (voice.speaking && !voice.busy) hush(); },
   });
   addTile("timers", $("timers-panel"), { name: () => t.timer, summary: timerSummary, order: 0.5, onTop: true,
     home: (columns, medium) => (medium ? null : Math.min(1, columns - 1)) });
@@ -2710,10 +2985,11 @@ async function init() {
   placeTiles();
   setUpVoice();
   placeTimers();
-  $("vs-close").addEventListener("click", () => { closeSheet(); if ("speechSynthesis" in window) speechSynthesis.cancel(); });
+  $("vs-close").addEventListener("click", () => { closeSheet(); hush(); });
   $("voice-sheet").addEventListener("click", (event) => { if (event.target === $("voice-sheet")) closeSheet(); });
   $("voice-sheet").addEventListener("pointerdown", () => keepSheet());
   $("plan-more").addEventListener("click", openPlan);
+  $("our-day").addEventListener("click", () => { unlockSpeech(); openDay(); });
   if (state.config.financesUrl) {
     $("finances-link").href = state.config.financesUrl;
     $("finances-link").hidden = false;

@@ -142,6 +142,33 @@ def test_move_item_on_family_list(notes):
         keep.move_item(notes[2].id, notes[2].items[0].id, None)
 
 
+def test_put_a_family_list_in_order_and_back(notes):
+    keep, fake = keep_for(notes)
+    shopping = notes[0]
+    keep.add_items(shopping.id, ["Ägg", "Kaffe"])
+    ids = {i.text: i.id for i in shopping.items}
+    keep.set_checked(shopping.id, ids["Ägg"], True)
+    texts = lambda shown: [i["text"] for i in shown["items"] if not i["checked"]]  # noqa: E731
+    shown, before = keep.order_items(shopping.id, lambda found: sorted(range(len(found)), key=found.__getitem__))
+    assert texts(shown) == ["Bröd", "Kaffe", "Mjölk"] and before == [ids["Mjölk"], ids["Bröd"], ids["Kaffe"]]
+    # Undo, when something has been added since: that stays last.
+    keep.add_items(shopping.id, ["Te"])
+    assert texts(keep.order_items(shopping.id, before)[0]) == ["Mjölk", "Bröd", "Kaffe", "Te"]
+    syncs = fake.syncs
+    keep.order_items(shopping.id, before)
+    assert fake.syncs == syncs  # in order already: nothing to save
+    with pytest.raises(gkeep.ItemNotFound):
+        keep.order_items(notes[2].id, before)
+
+
+def test_sub_items_follow_what_they_belong_to(notes):
+    keep, _ = keep_for(notes)
+    shopping = notes[0]
+    shopping.items[0].add("Laktosfri", False)
+    shown, _ = keep.order_items(shopping.id, lambda found: list(reversed(range(len(found)))))
+    assert [(i["text"], i["indented"]) for i in shown["items"]] == [("Bröd", False), ("Mjölk", False), ("Laktosfri", True)]
+
+
 def test_add_several_items_and_delete_one(notes):
     keep, _ = keep_for(notes)
     shopping = notes[0]

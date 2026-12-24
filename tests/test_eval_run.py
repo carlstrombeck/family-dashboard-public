@@ -28,7 +28,8 @@ def test_cases_only_expect_what_an_action_can_have():
         "event": {"calendar", "allDay", "title_keywords", "location_keywords", "start", "end"},
         "expense": {"amount", "paid_by", "date", "category_any"}, "day_plan": {"date", "changes"},
         "dinner_show": {"date"}, "dinner_change": {"date", "dish", "dish_keywords"}, "weather": {"date"},
-        "timer": {"action", "seconds", "label", "label_keywords"}, "screen": {"tile", "action", "days"}, "undo": set(),
+        "list_sorted": {"list_id"}, "dinner_shop": {"date"},
+        "timer": {"action", "seconds", "label", "label_keywords", "at"}, "screen": {"tile", "action", "days"}, "undo": set(),
         "answer": {"max_chars", "max_bullets", "max_steps", "must_contain_any", "spoken_contains", "spoken_max_sentences"},
     }
     context, cases = load(CASES)

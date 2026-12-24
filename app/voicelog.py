@@ -44,6 +44,10 @@ def describe_sv(action: dict) -> str:
         return f"{action.get('description', 'utgiften')} på {kronor} kronor i Split"
     if kind == "day_plan":
         return " och ".join(action.get("lines", [])) or "ändringen i planen"
+    if kind == "list_sorted":
+        return f"sorteringen av {action.get('list', 'listan')}"
+    if kind == "dinner_shop":
+        return f"varorna till {'middagen' if len(action.get('days', [])) == 1 else 'middagarna'}"
     if kind == "dinner_change":
         return f"{action.get('title', 'middagen')} som middag"
     return ""

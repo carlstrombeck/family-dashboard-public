@@ -1,5 +1,6 @@
 // Kitchen timers: several at once, each with a name if it's given one. They belong to the screen they were started
 // on, survive a reload, and ring until somebody stops them. Their tile is only there while there's a timer.
+// A reminder is a timer that ends at a time of day somebody chose, and shows that time instead of what's left.
 
 import { h } from "./dom.js";
 
@@ -9,11 +10,13 @@ const STAYS_MS = 20 * 60_000;
 const MINUTES = [1, 2, 3, 5, 7, 10, 12, 15, 20, 30, 45, 60];
 const SILENCE_MS = 1100; // between the chimes, so that a "stopp" can be heard
 const SAYS_EVERY = 5; // chimes
+const COUNTS_FROM_MS = 10 * 60_000; // a reminder counts down, and keeps the screen lit, for its last ten minutes
 
 // What app.js gives setUpTimers: { panel, words, changed() when a timer comes or goes, rings() when one starts to
-// ring, talking() while it had better be quiet, announce(names) to say it out loud, quiet() when it's turned off }
+// ring, talking() while it had better be quiet, announce(names, reminded) to say it out loud, quiet() when it's turned off,
+// clock(date) for a reminder's time }
 let app;
-let timers = []; // { id, label, seconds, endsAt, quiet: it has stopped ringing }
+let timers = []; // { id, label, seconds, endsAt, reminds: it's a reminder, quiet: it has stopped ringing }
 let rows = new Map(); // id -> the parts of its row that change
 let ticking = 0;
 let chiming = false;
@@ -23,7 +26,9 @@ const left = (timer) => timer.endsAt - Date.now();
 const rings = (timer) => left(timer) <= 0 && !timer.quiet;
 const pad = (n) => String(n).padStart(2, "0");
 export const isRinging = () => timers.some(rings);
+const waits = (timer) => timer.reminds && left(timer) > COUNTS_FROM_MS;
 export const isTiming = () => timers.length > 0;
+export const needsScreen = () => timers.some((timer) => !waits(timer)); // a reminder for tomorrow doesn't
 export const runningTimers = () => timers.filter((timer) => left(timer) > 0)
   .map(({ label, seconds, endsAt }) => ({ label, of: seconds, seconds: Math.round((endsAt - Date.now()) / 1000) }))
   .sort((a, b) => a.seconds - b.seconds);
@@ -34,7 +39,7 @@ function digits(ms) {
   return hours ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
 }
 
-const shows = (timer) => (left(timer) > 0 ? digits(left(timer)) : app.words().timerUp);
+const shows = (timer) => (waits(timer) ? app.clock(new Date(timer.endsAt)) : left(timer) > 0 ? digits(left(timer)) : app.words().timerUp);
 const share = (timer) => `${Math.max(0, Math.min(1, left(timer) / (timer.seconds * 1000))) * 360}deg`;
 
 // "10 min", "1,5 min", "45 sek", "2 tim"
@@ -71,13 +76,16 @@ function more(chosen, seconds) {
   return () => { chosen.forEach((timer, i) => Object.assign(timer, { quiet: false }, before[i])); keep(); };
 }
 
-// from: when it was asked for, so that the seconds it took to understand a spoken command count too.
-export function startTimer(seconds, label = "", from = Date.now()) {
-  const timer = { id: Math.random().toString(36).slice(2), label, seconds, endsAt: from + seconds * 1000 };
-  timers.push(timer);
+function start(timer) {
+  timers.push({ id: Math.random().toString(36).slice(2), ...timer });
+  const [started] = timers.slice(-1);
   keep();
-  return () => remove([timer]);
+  return () => remove([started]);
 }
+
+// from: when it was asked for, so that the seconds it took to understand a spoken command count too.
+export const startTimer = (seconds, label = "", from = Date.now()) => start({ label, seconds, endsAt: from + seconds * 1000 });
+export const remindAt = (date, label = "") => start({ label, seconds: (date - Date.now()) / 1000, endsAt: date.getTime(), reminds: true });
 
 // The timers somebody means: the ones with that name; without a name what's ringing, or the only one there is.
 function meant(name) {
@@ -115,8 +123,8 @@ function draw() {
     const time = h("span", { class: "timer-left" });
     const row = h("div", { class: "timer" },
       h("button", { type: "button", class: "timer-main", "aria-label": t.bigTimer, onclick: () => showBig(timer) }, disk,
-        h("span", { class: "timer-text" }, h("span", { class: "timer-label" }, timer.label || timerLength(timer.seconds)), time)),
-      h("button", { type: "button", class: "tile-button", onclick: () => more([timer], 60) }, `+1 ${t.cdUnits[2]}`),
+        h("span", { class: "timer-text" }, h("span", { class: "timer-label" }, timer.label || (timer.reminds ? t.reminder("") : timerLength(timer.seconds))), time)),
+      !timer.reminds && h("button", { type: "button", class: "tile-button", onclick: () => more([timer], 60) }, `+1 ${t.cdUnits[2]}`),
       h("button", { type: "button", class: "tile-button", "aria-label": t.stopTimer, onclick: () => remove([timer]) }, "✕"));
     rows.set(timer.id, { row, disk, time });
     return row;
@@ -177,7 +185,7 @@ function showRinging() {
   }
   const t = app.words();
   const names = named(ringing);
-  write(ringTitle, names.length ? t.timerDone(names.join(" & ")) : t.timerIsUp);
+  write(ringTitle, ringing.every((timer) => timer.reminds) ? t.timeFor(names.join(" & ")) : names.length ? t.timerDone(names.join(" & ")) : t.timerIsUp);
   if (!was) { app.rings(); chime(); }
 }
 
@@ -190,7 +198,8 @@ async function chime() {
   for (let round = 0; isRinging(); round++) {
     while (app.talking()) await wait(200);
     if (isRinging()) await strike();
-    if (round % SAYS_EVERY === 0 && isRinging()) await app.announce(named(timers.filter(rings)));
+    const now = timers.filter(rings);
+    if (round % SAYS_EVERY === 0 && now.length) await app.announce(named(now), now.every((timer) => timer.reminds));
     await wait(SILENCE_MS);
   }
   chiming = false;

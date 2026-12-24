@@ -27,7 +27,8 @@ MAX_TEXT = 500
 MAX_ITEMS = 20
 MAX_ANSWER = 4000
 CATEGORIES = ("food", "home", "kids", "travel", "other")
-OFFERS = frozenset({"weather", "day_plan", "dinner", "tick", "look_up", "timer", "screen"})
+OFFERS = frozenset({"weather", "day_plan", "dinner", "tick", "look_up", "timer", "screen", "sort", "shop", "remind"})
+REMIND_UNTIL = time(9)  # tomorrow; a reminder for later than that is more use in the calendar, on the phones
 WEEKDAYS_SV = ("måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag")
 
 SYSTEM = """You are NAME, the voice of a family's kitchen dashboard. You turn one spoken command
@@ -41,7 +42,7 @@ word "NAME"HEARD_AS may still be at the start; ignore it.
   best matches what was said ("inköpslistan", "handla" and "shopping" mean the shopping list;
   "todo", "att göra" and "uppgifter" the to-do list). Split "mjölk och bröd" into two items.
   Write items the way a person would type them: short, capitalised, spelling fixed.
-TICK_RULES- Adding something to the calendar: add_event. Resolve relative dates ("imorgon", "nästa vecka")
+TICK_RULESSORT_RULES- Adding something to the calendar: add_event. Resolve relative dates ("imorgon", "nästa vecka")
   from today's date; a weekday ("på fredag") is the date it has in "weekdays". "3-4 november" is
   an all-day event over both days. A date without a year means the next time that date comes. A
   day followed by two numbers ("fredag 22 till 01", "imorgon 17-18") is a start and an end time.
@@ -60,9 +61,9 @@ SPLIT_RULESPLAN_RULESLOOK_UP_RULESTIMER_RULESSCREEN_RULES- Taking back the last 
 
 Several things in one sentence mean several tool calls. Act on what was said and use the
 defaults above: a short title ("möte", "fest", "middag med farmor") is enough, and never ask for a
-time, place, title or calendar you can default. Only when what to add, which day, or who paid
-can't be worked out, don't call a tool; reply with one short sentence in Swedish (English only if
-the whole command was in English) saying what was unclear. Everything else, including saying you
+time, place, title or calendar you can default. Only when what to add, on which day an event is, or
+who paid can't be worked out, don't call a tool; reply with one short sentence in Swedish (English
+only if the whole command was in English) saying what was unclear. Everything else, including saying you
 can't do something, goes through a tool, never plain text."""
 
 
@@ -96,7 +97,9 @@ def _screen_tiles(lists: list[dict]) -> dict[str, str]:
 
 
 def _tool(name: str, description: str, /, **properties: dict) -> dict:
-    return {"name": name, "description": description, "strict": True, "input_schema": {
+    """Not a strict tool: the API compiles those to a grammar of a limited size, which the names of the family's lists
+    and calendars count towards, and turns down every command when it's too large. _action checks what comes back."""
+    return {"name": name, "description": description, "input_schema": {
         "type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}}
 
 
@@ -133,12 +136,18 @@ def _tools(lists: list[dict], calendars: list[dict], people: dict[str, str], off
             "dinner", "Show the planned dinner for a day, or change it to another dish.",
             date=_text("YYYY-MM-DD; today unless another day was said"), action=_one_of(["show", "change"]),
             dish=_or_null("string", "The dish asked for; null for a new suggestion")))
+    if "dinner" in offers and "shop" in offers:
+        tools.append(_tool(
+            "add_dinner_ingredients", "Put the ingredients of the dinner that's already planned for a day on the shopping list.",
+            day=_text("'today' unless another day was said, 'all' for every planned dinner, otherwise YYYY-MM-DD")))
     if lists:
         tools.append(_tool("add_list_items", "Add one or more items to one of the family's Google Keep lists.",
                            list=_one_of(titles), items=_several({"type": "string"})))
     if lists and "tick" in offers:
         tools.append(_tool("tick_list_items", "Tick items off one of the lists: bought, done or no longer needed.",
                            list=_one_of(titles), items=_several({"type": "string"})))
+    if lists and "sort" in offers:
+        tools.append(_tool("sort_list", "Put a shopping list in the order things come in the shop.", list=_one_of(titles)))
     if lists and "look_up" in offers:
         tools.append(_tool("read_list", "Show and read out what's on one of the lists.", list=_one_of(titles)))
     if calendars:
@@ -169,6 +178,11 @@ def _tools(lists: list[dict], calendars: list[dict], people: dict[str, str], off
             "timer", "A kitchen timer on the screen: start one, add time to it, stop it, or say how long is left.",
             action=_one_of(["start", "add", "stop", "check"]), minutes=_or_null("number", "For start and add; 90 seconds is 1.5"),
             label=_or_null("string", "What it's for in one or two words, e.g. 'Pasta'; 'Alla' to stop every timer; null if not said")))
+    if "timer" in offers and "remind" in offers:
+        tools.append(_tool(
+            "remind", "Remind of something: rings in the kitchen, or is put in the calendar when it's further away.",
+            date=_text("YYYY-MM-DD; today unless another day was said"), time=_or_null("string", "HH:MM, 24h; null if no time was said"),
+            about=_or_null("string", "What to remind of in a few words, e.g. 'Matsäck', 'Åka till simskolan'; null if not said")))
     if "screen" in offers:
         tools.append(_tool(
             "arrange_screen", "Hide a tile on the screen, fold it to one row, or show it in full again.",
@@ -214,24 +228,27 @@ def _clock(value: str) -> time:
     return time(int(match[1]), int(match[2]))
 
 
-def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zone: ZoneInfo, today: date,
+def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zone: ZoneInfo, now: datetime,
             people: dict[str, str]) -> dict:
     """Check one tool call and turn it into an action main.py can carry out."""
+    data = {key: None if value in ("null", "None", "") else value for key, value in data.items()}
+    today = now.date()
     if name == "add_list_items":
         lst = _by_name(lists, "title").get(data.get("list", ""))
-        items = [" ".join(str(i).split())[:200] for i in data.get("items", [])]
+        items = data.get("items") or []
+        items = [" ".join(str(i).split())[:200] for i in ([items] if isinstance(items, str) else items)]
         items = [i for i in items if i][:MAX_ITEMS]
         if lst is None or not items:
             raise ValueError("no list or items")
         return {"type": "list_items", "list_id": lst["id"], "list": lst["title"], "items": items}
     if name == "tick_list_items":
-        action = _action("add_list_items", data, lists, calendars, zone, today, people)
+        action = _action("add_list_items", data, lists, calendars, zone, now, people)
         return {**action, "type": "list_ticked"}
-    if name == "read_list":
+    if name in ("read_list", "sort_list"):
         lst = _by_name(lists, "title").get(data.get("list", ""))
         if lst is None:
             raise ValueError("no list")
-        return {"type": "list_read", "list_id": lst["id"], "list": lst["title"]}
+        return {"type": "list_read" if name == "read_list" else "list_sorted", "list_id": lst["id"], "list": lst["title"]}
     if name == "show_day":
         first, days = _day(data["date"]), min(max(int(data.get("days") or 1), 1), 7)
         if not -31 <= (first - today).days <= 366:
@@ -250,6 +267,16 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
             raise ValueError("no time")
         return {"type": "timer", "action": data["action"], "seconds": seconds,
                 "label": " ".join(str(data.get("label") or "").split())[:40]}
+    if name == "remind":
+        day, clock, tomorrow = _day(data["date"]), data.get("time"), today + timedelta(days=1)
+        at = datetime.combine(day, _clock(clock), zone) if clock else None
+        if at and at <= now:  # "klockan 8" when it's past eight
+            day, at = tomorrow, datetime.combine(tomorrow, at.time(), zone)
+        label = " ".join(str(data.get("about") or "").split())
+        if at is None or at > datetime.combine(tomorrow, REMIND_UNTIL, zone):
+            return _action("add_event", {"calendar": next(iter(_by_name(calendars, "name")), ""), "title": label or "Påminnelse",
+                                         "start_date": day.isoformat(), "start_time": clock}, lists, calendars, zone, now, people)
+        return {"type": "timer", "action": "start", "seconds": round((at - now).total_seconds()), "at": at.isoformat(), "label": label[:40]}
     if name == "arrange_screen":
         tile = _screen_tiles(lists)[data["tile"]]
         days = data.get("days") if tile == "calendar" else None
@@ -307,6 +334,9 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
         if not changes:
             raise ValueError("nothing to plan")
         return {"type": "day_plan", "date": day.isoformat(), "changes": changes, "lines": lines}
+    if name == "add_dinner_ingredients":
+        day = data["day"].strip().lower()
+        return {"type": "dinner_shop", "date": None if day == "all" else (today if day == "today" else _day(day)).isoformat()}
     if name == "dinner":
         day = _day(data["date"])
         if not 0 <= (day - today).days <= 60:
@@ -342,19 +372,30 @@ LOOK_UP_RULES = """- What's on a list ("vad står på inköpslistan", "vad ska v
 - When something in the calendar is ("när är tandläkaren", "vilken dag är kalaset"): find_event.
   You can't see the lists or the calendar yourself; these tools read out what's there.
 """
-TIMER_RULES = """- A timer ("timer 10 minuter", "ställ klockan på en kvart", "säg till om 8 minuter när pastan är
-  klar", "två minuter till", "stoppa timern", "hur lång tid är det kvar"): timer. A reminder at a time
-  of day or on another day is add_event.
+SORT_RULES = """- Putting the shopping list in order ("sortera inköpslistan", "lägg listan i butiksordning"): sort_list.
 """
+TIMER_RULES = """- A timer ("timer 10 minuter", "ställ klockan på en kvart", "säg till om 8 minuter när pastan är
+  klar", "två minuter till", "stoppa timern", "hur lång tid är det kvar"): timer. REMINDER
+"""
+NO_REMINDERS = """A reminder at a time
+  of day or on another day is add_event."""
+REMINDERS = """Being reminded or
+  woken ("påminn oss klockan åtta om matsäcken", "säg till kvart i fyra att vi ska åka", "påminn mig
+  på fredag om presenten"): remind. Something that takes place ("möte klockan tre") is add_event."""
 SCREEN_RULES = """- What the screen itself shows ("göm middagen", "minimera att göra", "ta fram resorna igen", "visa hela
   veckan i kalendern", "visa fem dagar"): arrange_screen.
+"""
+SHOP_RULES = """- Buying what a planned dinner needs ("handla till middagen", "lägg ingredienserna till fredagens middag
+  på listan", "handla till alla middagar"): add_dinner_ingredients, which knows what goes in the dish.
+  Things that are named ("köp grädde till middagen") are add_list_items.
 """
 PLAN_RULES = """- Who drops off or picks up the child at preschool, or who works from home or goes to the office
   ("PAYER lämnar imorgon", "OTHER hämtar på fredag", "PAYER jobbar hemma på tisdag"): set_day_plan,
   never add_event. "Jag" doesn't tell who is speaking: then answer in text, asking who.
 - What's for dinner ("vad blir det till middag"), another suggestion ("byt middagen") or a dish for a
-  day ("på fredag äter vi tacos"): dinner. Dinner at a restaurant or with guests is add_event. How to
-  cook something in general is answer_question.
+  day ("på fredag äter vi tacos"): dinner. "Middagen" is today's when no day was said; don't ask.
+  Dinner at a restaurant or with guests is add_event. How to cook something in general is
+  answer_question.
 """
 
 SPLIT_RULES = """- Logging a shared cost ("PAYER betalade…", "lägg till utgift…", "i split", "i ekonomin"):
@@ -370,10 +411,12 @@ def system_prompt(name: str, aliases: Sequence[str], people: dict[str, str], off
     if people:
         first, *others = people.values()
         plan = PLAN_RULES.replace("PAYER", first).replace("OTHER", others[0] if others else first)
+        plan += SHOP_RULES if "shop" in offers else ""
         names = " or ".join(f"{label} ({pid})" for pid, label in people.items())
         split = SPLIT_RULES.replace("PAYER", next(iter(people.values()))).replace("PEOPLE", names)
     extra = {"TICK_RULES": ("tick", TICK_RULES), "LOOK_UP_RULES": ("look_up", LOOK_UP_RULES),
-             "TIMER_RULES": ("timer", TIMER_RULES), "SCREEN_RULES": ("screen", SCREEN_RULES)}
+             "TIMER_RULES": ("timer", TIMER_RULES.replace("REMINDER", REMINDERS if "remind" in offers else NO_REMINDERS)),
+             "SCREEN_RULES": ("screen", SCREEN_RULES), "SORT_RULES": ("sort", SORT_RULES)}
     system = SYSTEM
     for placeholder, (offer, rules) in extra.items():
         system = system.replace(placeholder, rules if offer in offers else "")
@@ -392,13 +435,16 @@ class Assistant:
         self._fresh_client = fresh
         self._client = fresh()
         self._model = {"model": model, **({"output_config": {"effort": effort}} if effort else {})}
+        # The same sentence, the same answer: without this, one command in fifty gets a needless question back.
+        # In extra_body since the SDK no longer has it; newer models don't take it.
+        self._steady = {"extra_body": {"temperature": 0}} if model == MODEL else {}
         self.name = name
         self._people = dict(people or {})  # Split's person ids -> names; empty turns expenses off
         self._aliases = tuple(aliases)
 
     def plan(self, text: str, lists: list[dict], calendars: list[dict], zone: ZoneInfo, now: datetime,
-             offers: Collection[str] = ()) -> Plan:
-        """offers: what else the dashboard can do right now, of OFFERS."""
+             offers: Collection[str] = (), dinners: dict[str, str] | None = None) -> Plan:
+        """offers: what else the dashboard can do right now, of OFFERS. dinners: the dishes planned, by date."""
         text = " ".join(text.split())[:MAX_TEXT]
         if not text:
             raise AssistantError(f"Säg något efter {self.name}.")
@@ -406,10 +452,12 @@ class Assistant:
         context = {
             "today": f"{WEEKDAYS_SV[today.weekday()]} {today.isoformat()}",
             "time": now.strftime("%H:%M"),
+            "yesterday": (today - timedelta(days=1)).isoformat(),
             # Each weekday once: it gets the arithmetic wrong now and then, and with two weeks of days, which Friday.
             "weekdays": {WEEKDAYS_SV[d.weekday()]: d.isoformat() for d in (today + timedelta(days=n) for n in range(1, 8))},
             "lists": [lst["title"] for lst in lists],
             "calendars": [c["name"] for c in calendars],
+            **({"planned dinners": dinners} if dinners else {}),  # so that it doesn't ask what's for dinner, or which day
         }
         request = {
             **self._model,
@@ -420,13 +468,19 @@ class Assistant:
         }
         try:
             try:
+                response = self._client.messages.create(**request, **self._steady)
+            except anthropic.BadRequestError as exc:
+                if not self._steady:
+                    raise
+                log.warning("Assistant request refused, retrying without %s: %s", self._steady, _why(exc))
                 response = self._client.messages.create(**request)
+                self._steady = {}  # that was it; don't try it again
             except anthropic.APIConnectionError as exc:
                 # The first command after a quiet night tends to fail like this: the server was frozen
                 # and its open connections to Anthropic went stale. Start over on new connections.
                 log.warning("Assistant request failed, retrying on a new connection: %s", _why(exc))
                 self._client = self._fresh_client()
-                response = self._client.messages.create(**request)
+                response = self._client.messages.create(**request, **self._steady)
         except anthropic.APIStatusError as exc:
             why = exc.body.get("error", {}).get("message", "") if isinstance(exc.body, dict) else ""
             log.warning("Assistant request failed (%s, request %s): %s", exc.status_code, exc.request_id, str(why)[:300])
@@ -443,8 +497,8 @@ class Assistant:
                 plan.reply += block.text.strip()
             elif block.type == "tool_use":
                 try:
-                    plan.actions.append(_action(block.name, dict(block.input), lists, calendars, zone, today, self._people))
-                except (KeyError, TypeError, ValueError) as exc:
+                    plan.actions.append(_action(block.name, dict(block.input), lists, calendars, zone, now, self._people))
+                except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:
                     log.warning("Ignored an assistant tool call %s: %s", block.name, exc)
         if not plan.actions and not plan.reply:
             plan.reply = "Jag förstod inte riktigt. Försök igen."

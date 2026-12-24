@@ -272,6 +272,24 @@ class KeepLists:
             self._sync(force=True)
             return serialize(note)
 
+    def order_items(self, list_id: str, order: Sequence[str] | Callable[[list[str]], list[int]]) -> tuple[dict, list[str]]:
+        """Put the open items (each with its sub-items) in the order of these ids, or in the one a function picks from
+        their texts. Returns the list, and the ids in the order they were in."""
+        with self._lock:
+            note = self._shown_list(self._sync(), list_id)
+            left = [i for i in note.items if not i.indented and not i.checked]
+            if callable(order):
+                wanted = [left[n] for n in order([i.text for i in left])]
+            else:
+                place = {item_id: n for n, item_id in enumerate(order)}
+                wanted = sorted(left, key=lambda i: place.get(i.id, len(place)))
+            if wanted != left:
+                start = max(int(i.sort) for i in left)
+                for n, item in enumerate(wanted):
+                    item.sort = start - n * KeepList.SORT_DELTA
+                self._sync(force=True)
+            return serialize(note), [i.id for i in left]
+
     def add_items(self, list_id: str, texts: Sequence[str]) -> tuple[dict, list[dict]]:
         """Put items at the bottom of a list. What's already there isn't added twice, and an item that was ticked
         off is unticked and moved down instead, so a shopping list doesn't fill up with old copies.

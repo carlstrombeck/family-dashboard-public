@@ -5,11 +5,11 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from app import demo, main
+from app import assistant, demo, main
 from app.assistant import OFFERS, _tools, system_prompt
 from tests.test_assistant import PEOPLE, STOCKHOLM, app_with, tool
 
-EVERYTHING = ["tick", "look_up", "timer", "screen"]
+EVERYTHING = ["tick", "look_up", "timer", "screen", "sort", "shop", "remind"]
 
 
 @pytest.fixture(autouse=True)
@@ -31,35 +31,24 @@ def today():
 
 def test_a_page_is_only_offered_what_it_can_do():
     c, fake = app_with(tool("undo_last"))
-    new = {"tick_list_items", "read_list", "show_day", "find_event", "timer", "arrange_screen"}
+    new = {"tick_list_items", "read_list", "show_day", "find_event", "timer", "remind", "arrange_screen", "sort_list", "add_dinner_ingredients"}
     names = lambda: {t["name"] for t in fake.requests[-1]["tools"]}  # noqa: E731
     c.post("/api/assistant", json={"text": "…"})  # a page from before these existed, until it reloads
     assert not names() & new and "arrange_screen" not in fake.requests[-1]["system"]
     ask(c, can=["timer", "nonsense"])
-    assert names() & new == {"timer"}
+    assert names() & new == {"timer"} and "A reminder at a time" in fake.requests[-1]["system"]
     ask(c)
-    assert names() >= new and "_RULES" not in fake.requests[-1]["system"]
+    system = fake.requests[-1]["system"]
+    assert names() >= new and "_RULES" not in system and "REMIND" not in system and "påminn oss" in system
 
 
-def test_the_api_limits_for_strict_tools_hold():
-    """One tool the API doesn't accept makes every command fail, whatever it is about."""
-    def nodes(schema):
-        yield schema
-        for part in [*schema.get("properties", {}).values(), *schema.get("anyOf", []), *filter(None, [schema.get("items")])]:
-            yield from nodes(part)
-
+def test_no_command_depends_on_how_many_lists_and_calendars_there_are():
+    """The API compiles strict tools to a grammar and turns down the whole request when it's too large."""
     tools = _tools([{"id": "1", "title": "Inköp"}], [{"id": "f", "name": "Familj"}], PEOPLE, OFFERS)
-    schemas = [node for t in tools for node in nodes(t["input_schema"])]
-    unions = sum(isinstance(node.get("type"), list) or "anyOf" in node for node in schemas)
-    assert len(tools) <= 20 and unions <= 16
-    for node in schemas:
-        if "enum" in node:  # may only have values of its one type: a choice that may be null is an anyOf
-            assert node["type"] == "string" and all(isinstance(value, str) for value in node["enum"])
-        if "anyOf" in node:
-            assert set(node) <= {"anyOf", "description"}
-        if node.get("type") == "object":
-            assert node["additionalProperties"] is False and node["required"] == list(node["properties"])
-    assert all(t["strict"] for t in tools)
+    assert not any("strict" in t for t in tools)
+    for t in tools:
+        schema = t["input_schema"]
+        assert schema["required"] == list(schema["properties"]) and schema["additionalProperties"] is False
     assert "_RULES" not in system_prompt("ASCA", (), PEOPLE, OFFERS) and "_RULES" not in system_prompt("ASCA", (), {}, ())
 
 
@@ -195,3 +184,110 @@ def test_the_calendar_is_read_a_page_at_a_time():
     now = datetime.now(main.STOCKHOLM)
     events = gcal.fetch_events(Paged(), gcal.CalendarRef("c", "C", "#fff"), now, now + timedelta(days=365))
     assert [e["title"] for e in events] == ["Dag 1", "Dag 2", "Dag 3"] and Paged.asked == [None, "p1", "p2"]
+
+
+def shopping(c, open_only=True):
+    items = c.get("/api/lists").json()["lists"][0]["items"]
+    return [i["text"] for i in items if not (open_only and i["checked"])]
+
+
+def test_the_shopping_list_in_the_order_of_the_shop():
+    c, _ = app_with(tool("sort_list", list="Shopping"))
+    for item in ("Toapapper", "Mjölk", "Bananer", "Bröd"):
+        c.post("/api/lists/demo-shopping/items", json={"text": item})
+    before = shopping(c)
+    result = ask(c, "sortera inköpslistan")
+    assert result["done"] == [{"type": "list_sorted", "list": "Shopping"}] and result["touched"] == ["list_items"]
+    after = shopping(c)
+    assert sorted(after) == sorted(before) and [i for i in after if i in ("Toapapper", "Mjölk", "Bananer", "Bröd")] == ["Bananer", "Bröd", "Mjölk", "Toapapper"]
+    assert c.post(f"/api/voice/log/{result['log_id']}/undo").json()["what"] == "sorteringen av Shopping"
+    assert shopping(c) == before
+
+
+def test_a_list_without_groceries_is_not_sorted():
+    c, _ = app_with(tool("sort_list", list="To-do"))
+    before = c.get("/api/lists").json()["lists"][1]
+    assert ask(c)["failed"] == ["Det finns inga matvaror att sortera på To-do."]
+    assert c.get("/api/lists").json()["lists"][1] == before and before["sortable"] is False
+
+
+def test_shopping_for_every_planned_dinner_by_voice():
+    c, _ = app_with(tool("add_dinner_ingredients", day="all"))
+    planned = c.get("/api/dinners").json()["dinners"]
+    before = shopping(c, open_only=False)
+    result = ask(c, "handla till alla middagar")
+    assert result["done"][0]["days"] == [d["date"] for d in planned] and {"list_items", "dinner_change"} <= set(result["touched"])
+    assert set(result["done"][0]["items"]) <= set(shopping(c))
+    assert all(d["shopped"] for d in c.get("/api/dinners").json()["dinners"])
+    assert ask(c)["failed"] == ["Allt till middagarna står redan på listan."]
+    assert c.post(f"/api/voice/log/{result['log_id']}/undo").json()["what"] == "varorna till middagarna"
+    assert shopping(c, open_only=False) == before and not any(d["shopped"] for d in c.get("/api/dinners").json()["dinners"])
+
+
+def test_shopping_for_one_dinner_by_voice():
+    c, _ = app_with(tool("add_dinner_ingredients", day="today"))
+    c.get("/api/dinners")
+    result = ask(c)
+    assert result["done"][0]["days"] == [today().isoformat()] and result["done"][0]["items"]
+
+
+def test_the_planned_dinners_go_along_with_a_command():
+    c, fake = app_with(tool("add_dinner_ingredients", day="today"))
+    sent = lambda: json.loads(fake.requests[-1]["messages"][0]["content"].split("\n\nCommand:")[0])  # noqa: E731
+    ask(c)
+    assert "planned dinners" not in sent()  # nothing is suggested for the sake of a command
+    planned = {d["date"]: d["title"] for d in c.get("/api/dinners").json()["dinners"]}
+    ask(c)
+    assert sent()["planned dinners"] == planned
+
+
+def test_a_reminder_by_voice():
+    soon = (datetime.now(STOCKHOLM) + timedelta(minutes=90)).replace(second=0, microsecond=0)
+    c, _ = app_with(tool("remind", date=soon.date().isoformat(), time=f"{soon:%H:%M}", about="Matsäck"), tool("remind", date="i morgon", time="8", about=None))
+    [done] = ask(c, "påminn oss om matsäcken")["done"]
+    assert abs(done.pop("seconds") - 90 * 60) <= 61
+    assert done == {"type": "timer", "action": "start", "at": soon.isoformat(), "label": "Matsäck"}
+
+
+@pytest.mark.parametrize("at,rings", [
+    ("2026-10-14 15:45", "2026-10-14T15:45:00+02:00"), ("2026-10-14 23:00", "2026-10-14T23:00:00+02:00"),
+    ("2026-10-14 08:00", "2026-10-15T08:00:00+02:00"),  # it's past eight: the next time it's eight
+    ("2026-10-15 09:00", "2026-10-15T09:00:00+02:00"),
+    ("2026-10-15 09:15", None), ("2026-10-14 10:00", None), ("2026-10-20 07:00", None),  # further away: in the calendar
+])
+def test_a_reminder_rings_until_tomorrow_morning(at, rings):
+    now = datetime(2026, 10, 14, 10, 30, tzinfo=STOCKHOLM)
+    calendars = [{"id": "family", "name": "Family"}, {"id": "work", "name": "Work"}]
+    action = assistant._action("remind", {"date": at[:10], "time": at[11:], "about": "Ring mormor"}, [], calendars, STOCKHOLM, now, {})
+    if rings:
+        assert (action["type"], action["at"], action["label"]) == ("timer", rings, "Ring mormor")
+        assert action["seconds"] == (datetime.fromisoformat(rings) - now).total_seconds()
+    else:
+        day = "2026-10-15" if at == "2026-10-14 10:00" else at[:10]
+        assert (action["type"], action["calendar"], action["title"]) == ("event", "family", "Ring mormor")
+        assert action["start"] == f"{day}T{at[11:]}:00+02:00"
+
+
+def test_a_reminder_without_a_time_is_an_all_day_event():
+    now = datetime(2026, 10, 14, 10, 30, tzinfo=STOCKHOLM)
+    action = assistant._action("remind", {"date": "2026-10-16", "time": None, "about": "Presenten"}, [], [{"id": "family", "name": "Family"}], STOCKHOLM, now, {})
+    assert (action["type"], action["allDay"], action["start"], action["end"], action["title"]) == ("event", True, "2026-10-16", "2026-10-16", "Presenten")
+
+
+@pytest.mark.parametrize("name,data,expected", [
+    ("add_list_items", {"list": "Shopping", "items": "Mjölk"}, {"items": ["Mjölk"]}),
+    ("dinner", {"date": "2026-10-16", "action": "change", "dish": "null"}, {"type": "dinner_change", "dish": ""}),
+    ("set_day_plan", {"date": "2026-10-15", "drop_off": "alex", "pick_up": "null", "work": None}, {"changes": {"drop": "alex"}}),
+    ("timer", {"action": "start", "minutes": "10"}, {"seconds": 600, "label": ""}),
+])
+def test_what_comes_back_can_be_a_little_off(name, data, expected):
+    now = datetime(2026, 10, 14, 10, 30, tzinfo=STOCKHOLM)
+    action = assistant._action(name, data, [{"id": "1", "title": "Shopping"}], [], STOCKHOLM, now, PEOPLE)
+    assert {key: action[key] for key in expected} == expected
+
+
+def test_nonsense_from_the_model_is_ignored():
+    c, _ = app_with(tool("show_weather", date=None), tool("timer", action="start", minutes=float("inf"), label=None), tool("dinner"),
+                    tool("add_list_items", list=None, items=None), tool("no_such_tool"), tool("set_day_plan", date="2026-13-45", work=["alex"]))
+    result = ask(c)
+    assert result["done"] == [] and result["reply"]

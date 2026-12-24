@@ -94,6 +94,13 @@ def test_demo_list_items_can_be_reordered(tmp_path):
     assert c.put(f"{url}/nope/position", json={"after": None}).status_code == 404
 
 
+def test_the_child_that_is_greeted(tmp_path):
+    settings = load_settings({"CHILD_NAME": " Vera ", "CHILD_SAYS": "alex=mamma,sam=pappa"})
+    shown = TestClient(main.create_app(Settings(demo=True, data_dir=tmp_path, child_name=settings.child_name, child_says=settings.child_says)))
+    assert shown.get("/api/config").json()["child"] == {"name": "Vera", "says": {"alex": "mamma", "sam": "pappa"}}
+    assert TestClient(main.create_app(Settings(demo=True, data_dir=tmp_path))).get("/api/config").json()["child"] is None
+
+
 @pytest.mark.parametrize("value,hours", [
     (None, (23, 6)), ("", (23, 6)), ("22-7", (22, 7)), (" 0 - 5 ", (0, 5)),
     ("off", None), ("none", None), ("23", None), ("23-23", None), ("22-24", None),

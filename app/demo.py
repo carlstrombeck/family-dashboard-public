@@ -140,6 +140,17 @@ def move_item(list_id: str, item_id: str, after_id: str | None) -> dict:
         return dict(lst, items=[dict(i) for i in items])
 
 
+def order_items(list_id: str, order) -> tuple[dict, list[str]]:
+    with _lock:
+        lst = _get(list_id)
+        left = [i for i in lst["items"] if not i["checked"]]
+        ids = [i["id"] for i in left]
+        wanted = [left[n] for n in order([i["text"] for i in left])] if callable(order) else sorted(
+            left, key=lambda i: order.index(i["id"]) if i["id"] in order else len(order))
+        lst["items"] = wanted + [i for i in lst["items"] if i["checked"]]
+        return dict(lst, items=[dict(i) for i in lst["items"]]), ids
+
+
 def add_items(list_id: str, texts: list[str]) -> tuple[dict, list[dict]]:
     """The same rules as in gkeep.py."""
     with _lock:
@@ -225,7 +236,9 @@ def weather() -> dict:
             midday = 11 <= hour <= 15
             hours.append({"time": f"{day}T{hour:02d}:00", "code": code if midday or rain_chance < 30 else 3,
                           "temp": round(highest - (highest - lowest) * abs(hour - 14) / 14, 1),
-                          "rainChance": rain_chance if midday else 10, "isDay": 7 <= hour <= 19})
+                          "rainChance": rain_chance if midday else 10, "isDay": 7 <= hour <= 19,
+                          "feels": round(highest - (highest - lowest) * abs(hour - 14) / 14 - wind / 2, 1),
+                          "rain": rain_chance / 100 if midday and rain_chance >= 50 else 0, "uv": 3.4 if midday and code < 2 else 0.6})
     return {"place": "Stockholm", "now": {"temp": 13.4, "code": 2, "isDay": 7 <= now.hour <= 19}, "days": days, "hours": hours}
 
 

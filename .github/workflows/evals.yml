@@ -1,8 +1,8 @@
 name: Assistant evals
 
 # Runs the voice-assistant evals against the real Claude API when the prompt, the tools or the
-# cases change, and every Monday to catch drift on the model's side. About 60 cases with Claude Haiku
-# 4.5, twice each (roughly $0.50 a run; once each and half of that on Mondays). Needs the repository
+# cases change, and every Monday to catch drift on the model's side. About 75 cases with Claude Haiku
+# 4.5, twice each (roughly $0.80 a run; once each and half of that on Mondays). Needs the repository
 # secret DASHBOARD_EVALS (an Anthropic key).
 on:
   pull_request:

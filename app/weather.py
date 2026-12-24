@@ -17,7 +17,8 @@ def fetch_weather(lat: float, lon: float, place: str) -> dict:
             "forecast_days": 8,
             "wind_speed_unit": "ms",
             "current": "temperature_2m,weather_code,is_day",
-            "hourly": "temperature_2m,weather_code,precipitation_probability,is_day",
+            "hourly": "temperature_2m,weather_code,precipitation_probability,is_day,apparent_temperature,"
+                      "precipitation,uv_index",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
                      "precipitation_sum,wind_speed_10m_max",
         },
@@ -56,6 +57,9 @@ def summarize(data: dict, place: str) -> dict:
             "code": column(hourly, "weather_code", i),
             "rainChance": column(hourly, "precipitation_probability", i),
             "isDay": bool(column(hourly, "is_day", i)),
+            "feels": column(hourly, "apparent_temperature", i),
+            "rain": column(hourly, "precipitation", i),
+            "uv": column(hourly, "uv_index", i),
         }
         for i, time in enumerate(hourly.get("time") or [])
     ]

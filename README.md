@@ -7,18 +7,19 @@ An always-on kitchen dashboard for an iPad: the family's week from Google Calend
   <img alt="The dashboard on an iPad in landscape, with demo data" src="docs/screenshot.png">
 </picture>
 
-- **Calendar:** today and the two days after (or up to seven, see below) from the calendars you choose, colour-coded, with each day's weather; one tap shows the whole week. Switch between **Agenda** (a list per day) and **Week** (seven columns on a time grid that zooms to the hours the week's events cover). **‹ ›** (or a sideways swipe) browse earlier and later weeks; the dashboard returns to today after two minutes untouched. Tap **+** to add an event; the toast has an **Undo**.
+- **Calendar:** today and the two days after (or up to seven, see below) from the calendars you choose, colour-coded, with each day's weather; one tap shows the whole week. Switch between **Agenda** (a list per day) and **Week** (seven columns on a time grid that zooms to the hours the week's events cover). **‹ ›** (or a sideways swipe) browse earlier and later weeks; the dashboard returns to today after two minutes untouched. Tap **+** to add an event; the toast has an **Undo**. What starts soon says "in 25 min", and in Swedish the days have their names (Lucia, Midsommarafton).
 - **Upcoming trips:** flights Gmail adds to the connected account's calendar ("Flight to Faro (SK 2847)"), plus flights, SJ trains and all-day events of two days or more in `TRIPS_CALENDAR` (default `DEFAULT_CALENDAR`). Leaving home starts a trip and coming home ends it. Home is `TRIPS_HOME`, by default `WEATHER_PLACE`.
-- **Who does what:** who drops off and picks up at preschool, and who works from home, at the office or is off, for the two people in `SPLIT_PEOPLE`. The tile shows today, and tomorrow from 17:00; "Plan ahead" opens two weeks. Last week's choice shows as a dashed hint. Weekends and Swedish holidays are days off.
+- **Who does what:** who drops off and picks up at preschool, and who works from home, at the office or is off, for the two people in `SPLIT_PEOPLE`. The tile shows today, and tomorrow from 17:00; "Plan ahead" opens two weeks. Last week's choice shows as a dashed hint. Weekends and Swedish holidays are days off. Below it, what a child needs to wear outdoors that day.
+- **Our day:** the day in pictures for a child who can't read yet: the weather, what to wear, who drops off and picks up, what's on, dinner, and the nights left to the next trip, read aloud one picture at a time. Say "god morgon" (today) or "god natt" (tomorrow; after nine in the evening the screen then goes dark), or tap the teddy bear. `CHILD_NAME` is who it greets.
 - **Your own arrangement:** the tiles spread over the columns by themselves so that as much as possible is in view, and fold to one row with the essentials when it gets tight. Tap a tile's name to fold or open it. Hold it and drag to move it (a mouse can drag straight away). **Arrange** in the header also changes heights, column widths, the number of columns and of days in the agenda, hides tiles, and puts everything back. The family's screens share the arrangement, one for each kind: landscape, upright tablet and phone.
-- **Timers:** tap the clock or the stopwatch, say it, or tap a time in a recipe ("koka i 20 minuter"). Several run side by side in a tile of their own; tap one to fill the screen with a shrinking disk, for someone who can't tell the time yet. It rings on the screen that started it until somebody taps or says "stopp".
+- **Timers:** tap the clock or the stopwatch, say it, or tap a time in a recipe ("koka i 20 minuter"). Several run side by side in a tile of their own; tap one to fill the screen with a shrinking disk, for someone who can't tell the time yet. It rings on the screen that started it until somebody taps or says "stopp". "Påminn oss klockan 8 om matsäcken" does the same at a time of day.
 - **At night** (23:00 to 06:00) a screen nobody touches dims to a dark clock. A tap, or a voice command, brings everything back.
-- **Dinner:** a row with tonight's dish that opens to the next three dinners at home (days covered by a trip are skipped), suggested by Claude when `ANTHROPIC_API_KEY` is set. Swap a dish, or put its ingredients on the shopping list. `DINNER_NOTES` says who eats and what to avoid; it, the dates and recent dishes are sent to the Anthropic API.
+- **Dinner:** a row with tonight's dish that opens to the next three dinners at home (days covered by a trip are skipped), suggested by Claude when `ANTHROPIC_API_KEY` is set. Swap a dish, or put what it needs on the shopping list; for all of them at once, amounts are added up. `DINNER_NOTES` says who eats and what to avoid; it, the dates and recent dishes are sent to the Anthropic API.
 - **Voice commands overlap:** say the next "ASCA, …" while the last one is still being carried out. They run in order and are answered together.
 - **Spotify:** what the connected account is playing and on which speaker, with play/pause and skip (Premium). Make an app at developer.spotify.com with the redirect URI `https://<dashboard>/auth/spotify/callback`, set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, then connect the account on /setup.
 - **Ambience:** snow, rain, a sunny glow or stars to match the weather outside, and the days of the year: lights in Advent, snow and lights at Christmas, Lucia candlelight, New Year's Eve fireworks, Easter, Midsummer, Halloween, and confetti on the countdown's day. Preview one with `?ambience=snow` (or `rain`, `storm`, `sun`, `stars`, `fog`, `christmas`, `advent`, `lucia`, `newyear`, `halloween`, `midsummer`, `easter`, `celebrate`); `?ambience=off` turns it off. Reduced motion keeps only what stands still.
-- **Lists:** Google Keep notes shared with your family. Tick items off, add new ones, or drag them into a new order. What's been on the list before comes up while you type, and an item that's there already isn't added twice. Changes reach Keep on your phones within seconds.
-- **Voice:** tap the mic, or switch on hands-free and start with the wake word. It adds and ticks off list items, adds and finds calendar events, says who picks up and what's for dinner, starts timers, logs shared expenses, shows the weather, hides and shows tiles, answers questions ("hur gör man pannkakor?") in a card, and reads its answer aloud. "Ångra" undoes the last command, and a log shows the last 50.
+- **Lists:** Google Keep notes shared with your family. Tick items off, add new ones, or drag them into a new order. What's been on the list before comes up while you type, and an item that's there already isn't added twice. A long shopping list can be put in the order things come in the shop. Changes reach Keep on your phones within seconds.
+- **Voice:** tap the mic, or switch on hands-free and start with the wake word. It adds and ticks off list items, adds and finds calendar events, says who picks up and what's for dinner, starts timers, logs shared expenses, shows the weather, hides and shows tiles, answers questions ("hur gör man pannkakor?") in a card, and reads its answer aloud. "Ångra" undoes the last command, "vad kan du?" shows examples, and a log shows the last 50.
 - **Weather** in the header, and **points & balances**: EuroBonus points from SAS's emails, and who owes whom in Split, a companion cost-sharing app (optional).
 - Follows the iPad's light/dark setting and language (English or Swedish), keeps the screen awake, and signs family members in with Google.
 
@@ -208,6 +209,8 @@ All settings are environment variables: Vercel's project settings, or `.env` wit
 | `KEEP_LISTS` | `family` | `family`, `shared`, or note titles, comma-separated. |
 | `WEATHER_LAT` / `WEATHER_LON` / `WEATHER_PLACE` | *(off)* | Weather in the header (Open-Meteo, no key). From 20:00 it shows tomorrow. |
 | `NIGHT_HOURS` | `23-6` | When a screen nobody has touched for ten minutes dims to a dark clock, `off` for never. |
+| `CHILD_NAME` | *(none)* | Who "Our day" says good morning to. |
+| `CHILD_SAYS` | the names in `SPLIT_PEOPLE` | What the child calls them, e.g. `alex=mamma,sam=pappa`. |
 | `ANTHROPIC_API_KEY` | *(off)* | Turns on voice commands (below). A key from platform.claude.com. |
 | `ASSISTANT_NAME` | `ASCA` | The wake word. |
 | `ASSISTANT_ALIASES` | ASCA's usual mishearings | How speech recognition mishears the wake word, comma-separated. |
@@ -231,12 +234,17 @@ What it understands (Swedish first, English works too):
 | "ASCA, lägg till mjölk och kaffe i inköpslistan" | Adds both to the Keep list whose name fits best |
 | "ASCA, vi har köpt mjölk" / "bocka av äggen" | Ticks them off |
 | "ASCA, vad står på inköpslistan?" | Shows the list in a card and reads it aloud |
+| "ASCA, sortera inköpslistan" | Puts it in the order things come in the shop |
 | "ASCA, lägg till konferens 3–4 november i kalendern" | Adds an all-day event (or a timed one: "på fredag klockan 18") |
 | "ASCA, vad gör vi i helgen?" / "vem hämtar imorgon?" | Shows and reads out the events, who drops off and picks up, and dinner |
 | "ASCA, när är tandläkaren?" | Finds it in the calendars, up to a year ahead |
 | "ASCA, Alex lämnar och Sam hämtar imorgon" | Fills in who does what |
 | "ASCA, vad blir det till middag?" / "byt middagen" / "på fredag äter vi tacos" | Shows, swaps or sets a dinner |
+| "ASCA, handla till middagen" / "till alla middagar" | Puts what's needed on the shopping list |
 | "ASCA, timer 10 minuter för pastan" / "två minuter till" / "hur lång tid är det kvar?" | Timers; while one rings, "stopp" is enough |
+| "ASCA, påminn oss klockan 8 imorgon om matsäcken" | Rings then. What's further away than tomorrow morning goes in the calendar |
+| "God morgon, ASCA" / "ASCA, god natt" / "vår dag" | The day in pictures |
+| "ASCA, vad kan du?" | Shows examples of what to say |
 | "ASCA, göm middagen" / "minimera att göra" / "visa hela veckan" | Arranges the tiles |
 | "ASCA, Alex betalade elräkningen 1 200" | Logs an expense in Split (only with `SPLIT_PEOPLE`) |
 | "ASCA, blir det regn på lördag?" | Shows the forecast for a day, up to a week ahead, and reads it aloud |
@@ -245,13 +253,13 @@ What it understands (Swedish first, English works too):
 
 It answers aloud in Swedish ("Visst! Mjölk och kaffe är tillagda i Inköp."), and the toast has an **Undo**. The clock button next to the mic shows the last 50 commands, each with **Undo**; the log is kept in the store (`voice_log`), so every device shares it. Answers come from Claude's own knowledge; it doesn't search the web.
 
-How it works: Safari's speech recognition (`sv-SE`) turns speech into text on the iPad. `POST /api/assistant` sends that sentence, today's date and time, and the names of the shown lists, the writable calendars and the two people in `SPLIT_PEOPLE` to Claude (`claude-haiku-4-5`), which answers with tool calls. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra" and similar phrases are handled without Claude. What's on the lists, in the calendars and in Split isn't sent to Anthropic: what you ask about is looked up on the server and goes straight to the screen, and it isn't kept in the log. Timers run on the screen itself.
+How it works: Safari's speech recognition (`sv-SE`) turns speech into text on the iPad. `POST /api/assistant` sends that sentence, today's date and time, the names of the shown lists, the writable calendars and the two people in `SPLIT_PEOPLE`, and the planned dinners to Claude (`claude-haiku-4-5`), which answers with tool calls. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra", "god morgon", "vad kan du?" and similar phrases are handled without Claude. What's on the lists, in the calendars and in Split isn't sent to Anthropic: what you ask about is looked up on the server and goes straight to the screen, and it isn't kept in the log. Timers run on the screen itself.
 
 Speech recognition runs in Safari. It needs Dictation switched on in iPadOS settings, and it can be unreliable in a Home Screen web app; if the mic stays on "Listening…", the reason is sent to the server log.
 
 ### Evals
 
-The voice assistant has its own evals: about 60 spoken commands with known right answers, run against the real Claude API. Each case checks what matters with hard rules: the right list or calendar, exact dates and times (including the switch from summer time), the amount in öre, a clarifying question when the payer is missing. Free text such as item wording, titles and answers is checked with keywords and limits, never word for word.
+The voice assistant has its own evals: about 70 spoken commands with known right answers, run against the real Claude API. Each case checks what matters with hard rules: the right list or calendar, exact dates and times (including the switch from summer time), the amount in öre, a clarifying question when the payer is missing. Free text such as item wording, titles and answers is checked with keywords and limits, never word for word.
 
 ```sh
 ANTHROPIC_API_KEY=... python -m evals.run                # every case, 3 runs each
@@ -259,7 +267,7 @@ python -m evals.run --only event --repeats 5              # one tag or case id
 python -m evals.run --model claude-haiku-5-5 --effort low # how another model would do
 ```
 
-Each case runs several times because the model isn't deterministic; a case that passes some runs and fails others is reported as **FLAKY**. The run prints the failures, a pass rate per tag, the overall rate, and what a command takes and costs, and saves everything to `evals/results/latest.json`. Three runs of each cost roughly $0.70.
+Each case runs several times because the model isn't deterministic; a case that passes some runs and fails others is reported as **FLAKY**. The run prints the failures, a pass rate per tag, the overall rate, and what a command takes and costs, and saves everything to `evals/results/latest.json`. Three runs of each cost roughly $1.
 
 - **Your own commands:** open `/api/voice/log` while signed in, save it as `voice_log.json`, then `python -m evals.from_log voice_log.json`. That drafts `evals/private_cases.json` from what the assistant actually did. Correct the ones it got wrong and remove `"review": true`; the file is gitignored, so the family's commands stay on your machine.
 - **GitHub Actions:** `.github/workflows/evals.yml` runs the evals when `app/assistant.py` or `evals/` changes (each case twice) and every Monday (once), and fails below a 90% pass rate. Add an Anthropic key as the repository secret `DASHBOARD_EVALS`, ideally a separate key just for evals; without it only the unit tests run.

@@ -28,11 +28,13 @@ def expectation(action: dict) -> dict:
                 "start": action["start"], "end": action["end"], "title_keywords": [action["title"].casefold()]}
     if kind == "expense":
         return {"type": kind, "amount": action["amount"], "paid_by": action["paid_by"], "date": action["date"]}
-    if kind == "list_read":
+    if kind in ("list_read", "list_sorted"):
         return {"type": kind, "list_id": action["list"]}
     # Commands logged before December 2026 have fewer details.
     details = {"weather": ("date",), "day": ("date", "days"), "day_plan": ("date",), "dinner_show": ("date",),
                "dinner_change": ("date",), "timer": ("action", "seconds"), "screen": ("tile", "action", "days")}
+    if kind == "timer" and action.get("at"):
+        return {"type": kind, "action": action["action"], "at": action["at"]}
     expected = {"type": kind, **{key: action[key] for key in details.get(kind, ()) if key in action}}
     if kind == "find_event":
         expected["search_keywords"] = [action["search"].casefold()]
@@ -46,7 +48,7 @@ def draft(entries: list[dict]) -> dict:
         if not done and not entry.get("reply"):
             continue
         for a in done:
-            if a.get("type") in ("list_items", "list_ticked", "list_read"):
+            if a.get("type") in ("list_items", "list_ticked", "list_read", "list_sorted"):
                 lists.add(a["list"])
             if a.get("type") == "event":
                 calendars.add(a["calendar"])

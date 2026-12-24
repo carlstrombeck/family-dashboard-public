@@ -192,6 +192,24 @@ def test_a_dropped_connection_to_claude_is_retried_once(caplog):
         Assistant("key", client=Flaky(2)).plan("lägg till salt", lists, [], STOCKHOLM, now)
 
 
+def test_a_setting_the_api_no_longer_takes_does_not_stop_the_commands():
+    import anthropic
+    import httpx
+
+    class Strict(FakeClaude):
+        def _create(self, **kwargs):
+            if "extra_body" in kwargs:
+                request = httpx.Request("POST", "https://api.anthropic.com")
+                raise anthropic.BadRequestError("temperature: no", response=httpx.Response(400, request=request), body=None)
+            return super()._create(**kwargs)
+
+    lists = [{"id": "shop", "title": "Inköp"}]
+    assistant = Assistant("key", client=Strict(tool("add_list_items", list="Inköp", items=["Salt"])))
+    for _ in range(2):
+        plan = assistant.plan("lägg till salt", lists, [], STOCKHOLM, datetime(2026, 10, 25, 8, 10, tzinfo=STOCKHOLM))
+        assert plan.actions[0]["items"] == ["Salt"]
+
+
 def test_weather_and_questions_are_passed_to_the_ipad():
     tomorrow = (datetime.now(STOCKHOLM).date() + timedelta(days=1)).isoformat()
     c, fake = app_with(

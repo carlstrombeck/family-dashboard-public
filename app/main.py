@@ -30,6 +30,7 @@ from .cache import TTLCache
 from .config import Settings, load_settings
 from .dayplan import DayPlan
 from .dinners import DinnerError, Dinners, suggest
+from .groceries import add_up, section, shop_order, worth_sorting
 from .gkeep import MAX_SHARED_NOTES, ItemNotFound, KeepError, KeepLists
 from .google_auth import AuthError, GoogleAuth, NotConnected, is_revoked, parse_redirect_url
 from .layout import Layouts
@@ -52,8 +53,9 @@ SPLIT_CACHE = "split_balance"
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 SHOPPING_LIST = re.compile(r"ink[öo]p|handl|shopping|grocer", re.IGNORECASE)
 FAILED_SV = {"event": "Kunde inte lägga till händelsen i kalendern.", "list_items": "Kunde inte lägga till i listan.",
-             "list_ticked": "Kunde inte bocka av i listan.", "expense": "Kunde inte spara utgiften i Split."}
-ON_THE_PAGE = frozenset({"tick", "look_up", "timer", "screen"})  # voice commands a page says it can show or carry out
+             "list_ticked": "Kunde inte bocka av i listan.", "expense": "Kunde inte spara utgiften i Split.",
+             "list_sorted": "Kunde inte sortera listan.", "dinner_shop": "Kunde inte lägga varorna på listan."}
+ON_THE_PAGE = frozenset({"tick", "look_up", "timer", "screen", "sort", "shop", "remind"})  # voice commands a page says it can show or carry out
 MAX_FOUND = 4  # events shown for "när är tandläkaren"
 CHECKLISTS_CACHE = "voice_checklists"
 KEEP_HIDDEN = "keep_hidden"  # store key: ids of family notes an admin hid on /setup
@@ -308,6 +310,7 @@ def create_app(
                           "label": settings.countdown_label} if settings.countdown_to else None,
             "defaultCalendar": settings.default_calendar or None,
             "night": settings.night,
+            "child": {"name": settings.child_name, "says": dict(settings.child_says)} if settings.child_name or settings.child_says else None,
         }
 
     @app.get("/api/pulse")
@@ -423,6 +426,15 @@ def create_app(
             return with_dinners(lambda d: d.upcoming(today_here(), lambda day: trips.away_for_dinner(away, day)))
         return {"dinners": load()}
 
+    def planned_dinners() -> dict[str, str]:
+        """The coming dishes that are decided or suggested already, for a voice command."""
+        if dinners is None:
+            return {}
+        try:
+            return with_dinners(lambda d: d.titles([today_here() + timedelta(days=n) for n in range(61)]))
+        except ApiError:
+            return {}  # most commands are about something else
+
     @app.post("/api/dinners/{day}/swap")
     def swap_dinner(day: str, wish: str = Body("", embed=True)):
         chosen = parse_day(day)
@@ -431,12 +443,13 @@ def create_app(
         dish, before = with_dinners(lambda d: d.change(chosen, today_here(), " ".join(wish.split())[:120]))
         return {"date": day, "before": before, **dish}
 
-    @app.post("/api/dinners/{day}/shop")
-    def shop_for_dinner(day: str):
-        chosen = parse_day(day)
-        dish = with_dinners(lambda d: d.get(chosen))
-        if not dish:
-            raise ApiError(404, "no_dinner", "Ingen middag är planerad den dagen.")
+    @app.post("/api/dinners/shop")
+    def shop_for(days: list[str] = Body(embed=True, max_length=14)):
+        """Put what these dinners need on the shopping list, each thing once, apart from what's there already."""
+        dishes = {day: with_dinners(lambda d: d.get(parse_day(day))) for day in days}
+        dishes = {day: dish for day, dish in dishes.items() if dish}
+        if not dishes:
+            raise ApiError(404, "no_dinner", "Ingen middag är planerad den dagen." if len(days) == 1 else "Inga middagar är planerade.")
         shown = [lst for lst in with_keep(lambda k: k.lists())
                  if lst.get("id") and lst.get("kind", "list") == "list" and not lst.get("error")]
         target = next((lst for lst in shown if SHOPPING_LIST.search(lst["title"])), None)
@@ -444,21 +457,31 @@ def create_app(
             raise ApiError(404, "no_shopping_list", "Hittar ingen inköpslista.")
         name = lambda text: text.split(",")[0].strip().casefold()
         there = {name(i["text"]) for i in target["items"] if not i["checked"]}
-        items = [i for i in dish["ingredients"] if name(i) not in there]
+        items = [i for i in add_up([i for dish in dishes.values() for i in dish["ingredients"]]) if name(i) not in there]
         added = with_keep(lambda k: k.add_items(target["id"], items))[1] if items else []
-        with_dinners(lambda d: d.put(chosen, {**dish, "shopped": True}, today_here()))
-        return {"list": target["title"], "list_id": target["id"], "items": items,
+        for day, dish in dishes.items():
+            with_dinners(lambda d: d.put(parse_day(day), {**dish, "shopped": True}, today_here()))
+        return {"days": list(dishes), "list": target["title"], "list_id": target["id"], "items": items,
                 "ids": [a["id"] for a in added if a["was"] is None], "ticked": [a["id"] for a in added if a["was"] == "ticked"]}
+
+    @app.post("/api/dinners/shop/undo")
+    def undo_shop_for(days: list[str] = Body(max_length=14), list_id: str = Body(), ids: list[str] = Body(max_length=150),
+                      ticked: list[str] = Body([], max_length=150)):
+        with_keep(lambda k: k.take_back(list_id, delete=ids, tick=ticked))
+        for day in days:
+            if dish := with_dinners(lambda d: d.get(parse_day(day))):
+                with_dinners(lambda d: d.put(parse_day(day), {**dish, "shopped": False}, today_here()))
+        return {"ok": True}
+
+    # Pages from before "shop for all of them" (December 2026) ask for one day at a time.
+    @app.post("/api/dinners/{day}/shop")
+    def shop_for_dinner(day: str):
+        return shop_for([day])
 
     @app.post("/api/dinners/{day}/shop/undo")
     def undo_shop_for_dinner(day: str, list_id: str = Body(), ids: list[str] = Body(max_length=50),
                              ticked: list[str] = Body([], max_length=50)):
-        chosen = parse_day(day)
-        with_keep(lambda k: k.take_back(list_id, delete=ids, tick=ticked))
-        dish = with_dinners(lambda d: d.get(chosen))
-        if dish:
-            with_dinners(lambda d: d.put(chosen, {**dish, "shopped": False}, today_here()))
-        return {"ok": True}
+        return undo_shop_for([day], list_id, ids, ticked)
 
     def forget_events() -> None:
         cache.discard(lambda key: isinstance(key, tuple) and key[0] == "events")
@@ -623,11 +646,16 @@ def create_app(
         except (KeepError, StoreError) as exc:
             raise ApiError(502, "keep_error", str(exc)) from exc
 
+    def for_page(lst: dict) -> dict:
+        """A list, and whether putting it in the order of the shop would change anything."""
+        left = [i["text"] for i in lst.get("items", []) if not i["checked"] and not i["indented"]]
+        return {**lst, "sortable": lst.get("kind", "list") == "list" and worth_sorting(left)}
+
     @app.get("/api/lists")
     def lists():
         shown = with_keep(lambda k: k.lists())
         remember_checklists(shown)
-        return {"lists": shown}
+        return {"lists": [for_page(lst) for lst in shown]}
 
     @app.post("/api/lists/{list_id}/items")
     def add_item(list_id: str, text: str = Body(..., embed=True)):
@@ -635,19 +663,25 @@ def create_app(
         if not text:
             raise ApiError(400, "empty", "Type something to add.")
         shown, (added,) = with_keep(lambda k: k.add_items(list_id, [text]))
-        return {**shown, "added": added}
+        return {**for_page(shown), "added": added}
 
     @app.put("/api/lists/{list_id}/items/{item_id}")
     def set_checked(list_id: str, item_id: str, checked: bool = Body(..., embed=True)):
-        return with_keep(lambda k: k.set_checked(list_id, item_id, checked))
+        return for_page(with_keep(lambda k: k.set_checked(list_id, item_id, checked)))
 
     @app.put("/api/lists/{list_id}/items/{item_id}/position")
     def move_item(list_id: str, item_id: str, after: str | None = Body(None, embed=True)):
-        return with_keep(lambda k: k.move_item(list_id, item_id, after))
+        return for_page(with_keep(lambda k: k.move_item(list_id, item_id, after)))
+
+    @app.put("/api/lists/{list_id}/order")
+    def order_list(list_id: str, ids: list[str] | None = Body(None, embed=True, max_length=500)):
+        """In the order things come in the shop; or in the order of these ids, to undo that."""
+        shown, before = with_keep(lambda k: k.order_items(list_id, shop_order if ids is None else ids))
+        return {**for_page(shown), "before": before}
 
     @app.delete("/api/lists/{list_id}/items/{item_id}")
     def delete_item(list_id: str, item_id: str):
-        return with_keep(lambda k: k.delete_item(list_id, item_id))
+        return for_page(with_keep(lambda k: k.delete_item(list_id, item_id)))
 
     # -- voice commands -----------------------------------------------------------------------
 
@@ -725,6 +759,11 @@ def create_app(
                 raise ApiError(404, "not_on_list", f"Jag hittar inte {' eller '.join(missing).lower()} på {action['list']}.")
             return {"type": kind, "list": action["list"], "items": [i["text"] for i in ticked], "missing": missing,
                     "undo": [{"kind": "list", "list": action["list_id"], "untick": [i["id"] for i in ticked]}]}
+        if kind == "list_sorted":
+            shown, before = with_keep(lambda k: k.order_items(action["list_id"], shop_order))
+            if not any(section(i["text"]) is not None for i in shown["items"] if not i["checked"]):
+                raise ApiError(404, "no_groceries", f"Det finns inga matvaror att sortera på {action['list']}.")
+            return {"type": kind, "list": action["list"], "undo": [{"kind": "order", "list": action["list_id"], "ids": before}]}
         if kind == "event":
             created = add_event(NewEvent(
                 calendar=action["calendar"], title=action["title"], allDay=action["allDay"],
@@ -747,6 +786,13 @@ def create_app(
             if not dish:
                 raise ApiError(404, "no_dinner", "Ingen middag är planerad den dagen.")
             return {**action, **dish, "undo": []}
+        if kind == "dinner_shop":
+            days = [action["date"]] if action["date"] else [d["date"] for d in upcoming_dinners()["dinners"] if not d.get("shopped")]
+            if not days:
+                raise ApiError(404, "all_shopped", "Allt till middagarna står redan på listan.")
+            bought = shop_for(days)
+            return {"type": kind, "days": bought["days"], "list": bought["list"], "items": bought["items"],
+                    "undo": [{"kind": "shop", "days": bought["days"], "list": bought["list_id"], "delete": bought["ids"], "tick": bought["ticked"]}]}
         if kind == "list_read":
             lst = next((entry for entry in with_keep(lambda k: k.lists()) if entry.get("id") == action["list_id"]), None)
             if lst is None or "items" not in lst:
@@ -791,6 +837,10 @@ def create_app(
             with_keep(lambda k: k.take_back(step["list"], step.get("delete", ()), step.get("tick", ()), step.get("untick", ())))
         elif step["kind"] == "list_item":  # commands logged before December 2026
             with_keep(lambda k: k.delete_item(step["list"], step["item"]))
+        elif step["kind"] == "order":
+            with_keep(lambda k: k.order_items(step["list"], step["ids"]))
+        elif step["kind"] == "shop":
+            undo_shop_for(step["days"], step["list"], step["delete"], step["tick"])
         elif step["kind"] == "event":
             delete_event(step["calendar"], step["id"])
         elif step["kind"] == "expense":
@@ -827,7 +877,8 @@ def create_app(
             "at": datetime.now(zone).isoformat(timespec="seconds"), "who": request.state.user[0],
             "text": text, "done": kept, "failed": failed, "reply": reply, "undo": undo,
         })
-        touched = {"list_items" if a["type"] == "list_ticked" else a["type"] for a in done}
+        also = {"list_ticked": {"list_items"}, "list_sorted": {"list_items"}, "dinner_shop": {"list_items", "dinner_change"}}
+        touched = {name for a in done for name in also.get(a["type"], {a["type"]})}
         if "undo" in touched:
             touched |= {"list_items", "event", "expense", "day_plan", "dinner_change"}
         return {"text": text, "done": shown, "failed": failed, "reply": reply, "log_id": log_id,
@@ -848,15 +899,15 @@ def create_app(
             except ApiError as exc:
                 return finish_command(request, text, zone, [], [exc.message], "")
         started = time.monotonic()
-        # List and calendar names usually come from the cache; when not, fetch both at once.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            lists_future, calendars_future = pool.submit(checklists), pool.submit(writable_calendars)
-            names = lists_future.result(), calendars_future.result()
+        # List and calendar names usually come from the cache; when not, fetch them at once.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            waiting = pool.submit(checklists), pool.submit(writable_calendars), pool.submit(planned_dinners)
+            *names, dishes = [future.result() for future in waiting]
         context_done = time.monotonic()
         offers = {name for name, on in (("weather", settings.demo or settings.weather_configured), ("day_plan", day_plan),
                                         ("dinner", dinners)) if on} | (ON_THE_PAGE & set(can))
         try:
-            plan = assistant.plan(text, *names, zone, datetime.now(zone), offers)
+            plan = assistant.plan(text, *names, zone, datetime.now(zone), offers, dishes)
         except AssistantError as exc:  # logged too, so a failed command shows up in the voice log
             return finish_command(request, text, zone, [], [str(exc)], "")
         planned = time.monotonic()

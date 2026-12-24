@@ -257,6 +257,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 }
 .voice-bubble.thinking { color: var(--muted); }
 .voice-card { width: min(640px, 92vw); max-height: 86vh; }
+.wide .voice-card { width: min(980px, 94vw); }
 .voice-card h2 { margin: 0; font-size: 26px; }
 .voice-body { overflow-y: auto; min-height: 0; -webkit-overflow-scrolling: touch; }
 .voice-log { list-style: none; margin: 0; padding: 0; }
@@ -268,11 +269,19 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .log-did { font-size: 14px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
 .log-entry.undone .log-did { text-decoration: line-through; }
 .log-undo { flex: none; font-size: 15px; font-weight: 600; padding: 8px 14px; border: 0; border-radius: 10px; background: var(--line); color: var(--text); }
+.voice-card .voice-body > .tile-button { margin-bottom: 8px; }
+.help > p { margin: 0 0 12px; font-size: 17px; color: var(--muted); }
+.help-groups { columns: 250px auto; column-gap: 28px; }
+.help section { break-inside: avoid; padding-bottom: 14px; }
+.help h3 { margin: 0 0 4px; font-size: 17px; }
+.help ul { margin: 0; padding: 0; list-style: none; }
+.help li { padding: 3px 0; font-size: 17px; line-height: 1.3; }
 .answer-text { white-space: pre-wrap; font-size: 20px; line-height: 1.5; overflow-wrap: anywhere; }
 .sheet-weather { display: flex; align-items: center; gap: 16px; }
 .sheet-weather .weather-icon { font-size: 72px; }
 .sheet-weather .weather-temp { font-size: 64px; }
 .sheet-weather .weather-label { font-size: 20px; text-transform: capitalize; }
+.sheet-wear { margin: 14px 0 0; font-size: 20px; font-weight: 600; }
 .sheet-list { margin: 0; padding: 0; list-style: none; columns: 260px auto; column-gap: 28px; }
 .sheet-list li { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 21px; break-inside: avoid; overflow-wrap: anywhere; }
 .sheet-days .day, .sheet-days .day.today { margin: 0; padding: 12px 0 0; border: 0; background: none; }
@@ -541,7 +550,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .tile-button { border: 0; border-radius: 999px; padding: 8px 14px; background: var(--bg); color: var(--text); font-size: 15px;
   font-weight: 600; white-space: nowrap; }
 .tile-button:disabled { opacity: 0.55; }
-.panel.plan .tile-button { margin-left: auto; }
+.panel.plan .our-day { margin-left: auto; padding: 5px 9px; font-size: 19px; line-height: 1.25; }
 .plan-date { margin-left: 4px; font-size: 15px; font-weight: 500; color: var(--muted); }
 .plan .tile-name { white-space: nowrap; }
 .plan-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
@@ -564,6 +573,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 }
 .plan-free { font-size: 18px; font-weight: 600; }
 .plan-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; font-size: 15px; color: var(--muted); }
+.plan-wear { color: var(--text); font-weight: 600; }
 .plan-first { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-day { padding: 14px 0; border-top: 1px solid var(--line); }
 .plan-day:first-child { border-top: 0; }
@@ -721,6 +731,8 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 }
 .day-name { font-size: 19px; font-weight: 700; }
 .day-date { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; color: var(--muted); }
+.day-date b { font-weight: 650; color: var(--accent); }
+.soon { margin-left: 8px; padding: 1px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 14px; font-weight: 650; white-space: nowrap; }
 .day-weather { margin-left: auto; white-space: nowrap; font-size: 15px; color: var(--muted); }
 .day.weekend .day-name { color: var(--accent); }
 
@@ -1028,6 +1040,8 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .item.checked .text { color: var(--faint); text-decoration: line-through; }
 .item.busy { opacity: 0.6; }
 
+.list-foot { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 18px; }
+
 .note-text { white-space: pre-wrap; font-size: 18px; line-height: 1.45; overflow-wrap: anywhere; }
 
 .done-toggle {
@@ -1199,6 +1213,44 @@ body.amb-fog::after {
   .fulldate .long { display: none; }
   .fulldate .short { display: inline; }
 }
+
+/* ---------- our day, in pictures (day.js) ---------- */
+
+.overlay.ds { z-index: 24; grid-template-rows: auto minmax(0, 1fr) auto; place-items: stretch; gap: 2vh; padding: 0 max(20px, 3vw) max(20px, env(safe-area-inset-bottom));
+  border-top: 14px solid var(--day); }
+.ds-head { padding-top: 2vh; text-align: center; }
+.ds-head h2 { font-size: clamp(30px, 5vw, 60px); }
+.ds-head p { margin: 4px 0 0; font-size: clamp(18px, 2.2vw, 26px); color: var(--muted); }
+.ds-week { display: flex; justify-content: center; gap: 8px; margin-bottom: 1.6vh; }
+.ds-week span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid rgba(128, 128, 128, 0.4); background: var(--day);
+  color: #1d1d1f; font-size: 15px; font-weight: 700; opacity: 0.45; }
+.ds-week span.on { opacity: 1; transform: scale(1.35); margin: 0 6px; border: 3px solid var(--text); }
+.ds-steps { --wide: calc(50% - 6px); --high: 150px; --size: 60px; --letters: 17px; display: flex; flex-wrap: wrap; justify-content: center; align-content: safe center; gap: 10px;
+  padding: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+@media (min-width: 700px) {
+  .ds-steps { --wide: 17vw; --high: 20vh; --size: clamp(56px, 11vh, 92px); --letters: clamp(16px, 2.2vh, 21px); gap: 18px; }
+  .ds-steps.roomy { --wide: min(21.5vw, 360px); --high: 26vh; --size: clamp(60px, 13vh, 130px); --letters: clamp(17px, 2.6vh, 27px); }
+}
+@media (min-width: 700px) and (orientation: portrait) {
+  .ds-steps { --wide: 28vw; --high: 14vh; --size: 88px; --letters: 21px; }
+  .ds-steps.roomy { --wide: 28vw; --high: 20vh; --size: 116px; --letters: 24px; }
+}
+.ds-step { flex: 0 1 var(--wide); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: var(--high); padding: 16px 12px;
+  border: 0; border-radius: 26px; background: var(--panel); box-shadow: var(--shadow); transition: transform 0.25s, box-shadow 0.25s; }
+.ds-step.on { transform: scale(1.03); box-shadow: 0 0 0 6px var(--accent); }
+.ds-pictures { --each: var(--size); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: calc(var(--each) / 10); max-width: calc(var(--size) * 1.7); }
+.ds-pictures > span { display: grid; place-items: center; width: var(--each); height: var(--each); font-size: calc(var(--each) * 0.86); line-height: 1; }
+.ds-pictures svg { display: block; width: var(--each); height: var(--each); }
+.ds-pictures:is(.n2, .n4) { --each: calc(var(--size) * 0.7); }
+.ds-pictures.n3 { --each: calc(var(--size) * 0.52); }
+.ds-pictures:is(.n5, .n6, .n7) { --each: calc(var(--size) * 0.48); max-width: calc(var(--size) * 2.2); }
+.ds-person { display: grid; place-items: center; width: calc(var(--size) * 1.1); height: calc(var(--size) * 1.1); border-radius: 50%; background: var(--who); color: #fff;
+  font-size: calc(var(--size) * 0.62); font-weight: 750; }
+.ds-text { font-size: var(--letters); font-weight: 650; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.ds-buttons { display: flex; justify-content: center; gap: 14px; }
+.ds-buttons button { padding: 14px 28px; border: 0; border-radius: 16px; background: var(--accent); color: #fff; font-size: 20px; font-weight: 650; }
+.ds-buttons .ds-close { background: var(--line); color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .ds-step { transition: none; } }
 
 /* ---------- the dark clock at night (night.js) ---------- */
 
