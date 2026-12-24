@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app.assistant import MODEL, OFFERS, Assistant, AssistantError
+from app.assistant import MODEL, Assistant, AssistantError
 from evals.score import score
 
 HERE = Path(__file__).parent
@@ -40,7 +40,7 @@ def run_case(case: dict, context: dict, assistant: Assistant, repeats: int) -> d
     runs = []
     for _ in range(repeats):
         try:
-            plan = assistant.plan(case["text"], ctx["lists"], ctx["calendars"], zone, now, offers=OFFERS)
+            plan = assistant.plan(case["text"], ctx["lists"], ctx["calendars"], zone, now, weather=True)
             ok, reasons = score(case["expect"], plan)
             runs.append({"ok": ok, "reasons": reasons, "actions": plan.actions, "reply": plan.reply})
         except AssistantError as exc:

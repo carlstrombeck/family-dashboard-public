@@ -20,7 +20,7 @@ OUT = Path(__file__).parent / "private_cases.json"
 
 def expectation(action: dict) -> dict:
     kind = action.get("type")
-    if kind in ("list_items", "list_ticked"):
+    if kind == "list_items":
         return {"type": kind, "list_id": action["list"], "item_count": len(action["items"]),
                 "item_keywords": [i.casefold() for i in action["items"]]}
     if kind == "event":
@@ -28,15 +28,9 @@ def expectation(action: dict) -> dict:
                 "start": action["start"], "end": action["end"], "title_keywords": [action["title"].casefold()]}
     if kind == "expense":
         return {"type": kind, "amount": action["amount"], "paid_by": action["paid_by"], "date": action["date"]}
-    if kind == "list_read":
-        return {"type": kind, "list_id": action["list"]}
-    # Commands logged before December 2026 have fewer details.
-    details = {"weather": ("date",), "day": ("date", "days"), "day_plan": ("date",), "dinner_show": ("date",),
-               "dinner_change": ("date",), "timer": ("action", "seconds"), "screen": ("tile", "action", "days")}
-    expected = {"type": kind, **{key: action[key] for key in details.get(kind, ()) if key in action}}
-    if kind == "find_event":
-        expected["search_keywords"] = [action["search"].casefold()]
-    return expected
+    if kind == "weather":
+        return {"type": kind, "day": action["day"]}
+    return {"type": kind}
 
 
 def draft(entries: list[dict]) -> dict:
@@ -46,7 +40,7 @@ def draft(entries: list[dict]) -> dict:
         if not done and not entry.get("reply"):
             continue
         for a in done:
-            if a.get("type") in ("list_items", "list_ticked", "list_read"):
+            if a.get("type") == "list_items":
                 lists.add(a["list"])
             if a.get("type") == "event":
                 calendars.add(a["calendar"])

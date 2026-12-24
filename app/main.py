@@ -11,7 +11,6 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from datetime import time as clock_time
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -35,7 +34,6 @@ from .google_auth import AuthError, GoogleAuth, NotConnected, is_revoked, parse_
 from .layout import Layouts
 from .store import Store, StoreError, make_store, split_balance, split_waiting
 from .spotify import Spotify, SpotifyError
-from .words import mentions
 
 log = logging.getLogger(__name__)
 
@@ -52,9 +50,7 @@ SPLIT_CACHE = "split_balance"
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 SHOPPING_LIST = re.compile(r"ink[öo]p|handl|shopping|grocer", re.IGNORECASE)
 FAILED_SV = {"event": "Kunde inte lägga till händelsen i kalendern.", "list_items": "Kunde inte lägga till i listan.",
-             "list_ticked": "Kunde inte bocka av i listan.", "expense": "Kunde inte spara utgiften i Split."}
-ON_THE_PAGE = frozenset({"tick", "look_up", "timer", "screen"})  # voice commands a page says it can show or carry out
-MAX_FOUND = 4  # events shown for "när är tandläkaren"
+             "expense": "Kunde inte spara utgiften i Split."}
 CHECKLISTS_CACHE = "voice_checklists"
 KEEP_HIDDEN = "keep_hidden"  # store key: ids of family notes an admin hid on /setup
 EUROBONUS_MANUAL = "eurobonus_manual"  # store key: a balance typed in on /setup, {"value", "updated"}
@@ -445,16 +441,14 @@ def create_app(
         name = lambda text: text.split(",")[0].strip().casefold()
         there = {name(i["text"]) for i in target["items"] if not i["checked"]}
         items = [i for i in dish["ingredients"] if name(i) not in there]
-        added = with_keep(lambda k: k.add_items(target["id"], items))[1] if items else []
+        ids = with_keep(lambda k: k.add_items(target["id"], items))[1] if items else []
         with_dinners(lambda d: d.put(chosen, {**dish, "shopped": True}, today_here()))
-        return {"list": target["title"], "list_id": target["id"], "items": items,
-                "ids": [a["id"] for a in added if a["was"] is None], "ticked": [a["id"] for a in added if a["was"] == "ticked"]}
+        return {"list": target["title"], "list_id": target["id"], "items": items, "ids": ids}
 
     @app.post("/api/dinners/{day}/shop/undo")
-    def undo_shop_for_dinner(day: str, list_id: str = Body(), ids: list[str] = Body(max_length=50),
-                             ticked: list[str] = Body([], max_length=50)):
+    def undo_shop_for_dinner(day: str, list_id: str = Body(), ids: list[str] = Body(max_length=50)):
         chosen = parse_day(day)
-        with_keep(lambda k: k.take_back(list_id, delete=ids, tick=ticked))
+        with_keep(lambda k: k.delete_items(list_id, ids))
         dish = with_dinners(lambda d: d.get(chosen))
         if dish:
             with_dinners(lambda d: d.put(chosen, {**dish, "shopped": False}, today_here()))
@@ -634,8 +628,7 @@ def create_app(
         text = " ".join(text.split())
         if not text:
             raise ApiError(400, "empty", "Type something to add.")
-        shown, (added,) = with_keep(lambda k: k.add_items(list_id, [text]))
-        return {**shown, "added": added}
+        return with_keep(lambda k: k.add_item(list_id, text))
 
     @app.put("/api/lists/{list_id}/items/{item_id}")
     def set_checked(list_id: str, item_id: str, checked: bool = Body(..., embed=True)):
@@ -667,7 +660,7 @@ def create_app(
         return default_first(found, settings.default_calendar)
 
     def remember_checklists(shown: list[dict]) -> None:
-        """The iPad polls /api/lists every 45 s; keep the list names for voice commands from that."""
+        """The iPad polls /api/lists every 30 s; keep the list names for voice commands from that."""
         names = [{"id": lst["id"], "title": lst["title"]} for lst in shown
                  if lst.get("id") and lst.get("kind", "list") == "list" and not lst.get("error")]
         cache.discard(lambda key: key == CHECKLISTS_CACHE)
@@ -683,48 +676,13 @@ def create_app(
             return cache.get_or_set(CHECKLISTS_CACHE, 600, list)
         return cache.get_or_set(CHECKLISTS_CACHE, 600, load)
 
-    def coming_events() -> dict:
-        """The next year in the calendars, to find something in."""
-        now = datetime.now(STOCKHOLM)
-        if settings.demo:
-            return demo.calendar(now, now + timedelta(days=365))
-
-        def load(session):
-            chosen, _ = gcal.choose_calendars(calendar_list(session), settings.calendars)
-            return gcal.fetch_all(session, chosen, now, now + timedelta(days=365))
-        return cache.get_or_set(("events", "year"), 300, lambda: with_google(load))
-
-    def find_events(search: str) -> dict:
-        """The next events a search means: those with the most of its words, each title once."""
-        def begins(event: dict) -> datetime:
-            start = datetime.fromisoformat(event["start"])
-            return start if start.tzinfo else datetime.combine(start, clock_time(), STOCKHOLM)
-
-        found = coming_events()
-        scored = [(mentions(search, f"{e['title'] or ''} {e['location']}"), e) for e in found["events"]]
-        most = max((score for score, _ in scored), default=0)
-        hits: dict[str, dict] = {}
-        for score, event in sorted(scored, key=lambda pair: begins(pair[1])):
-            if most and score == most:
-                hits.setdefault((event["title"] or "").casefold(), event)
-        return {"calendars": found["calendars"], "events": list(hits.values())[:MAX_FOUND]}
-
     def carry_out(action: dict) -> dict:
-        """Do one planned action. Returns what the screen says about it, how to undo it, and under "private" what
-        only the screen gets to see: it's not kept in the voice log."""
+        """Do one planned action; returns what the toast says and how to undo it."""
         kind = action["type"]
         if kind == "list_items":
-            _, added = with_keep(lambda k: k.add_items(action["list_id"], action["items"]))
-            new, ticked = ([a["id"] for a in added if a["was"] == was] for was in (None, "ticked"))
-            return {"type": kind, "list": action["list"], "items": [a["text"] for a in added],
-                    "there": [a["text"] for a in added if a["was"] == "open"],  # on the list already
-                    "undo": [{"kind": "list", "list": action["list_id"], "delete": new, "tick": ticked}] if new or ticked else []}
-        if kind == "list_ticked":
-            _, ticked, missing = with_keep(lambda k: k.tick_off(action["list_id"], action["items"]))
-            if not ticked:
-                raise ApiError(404, "not_on_list", f"Jag hittar inte {' eller '.join(missing).lower()} på {action['list']}.")
-            return {"type": kind, "list": action["list"], "items": [i["text"] for i in ticked], "missing": missing,
-                    "undo": [{"kind": "list", "list": action["list_id"], "untick": [i["id"] for i in ticked]}]}
+            _, ids = with_keep(lambda k: k.add_items(action["list_id"], action["items"]))
+            return {"type": kind, "list": action["list"], "items": action["items"],
+                    "undo": [{"kind": "list_item", "list": action["list_id"], "item": i} for i in ids]}
         if kind == "event":
             created = add_event(NewEvent(
                 calendar=action["calendar"], title=action["title"], allDay=action["allDay"],
@@ -747,29 +705,8 @@ def create_app(
             if not dish:
                 raise ApiError(404, "no_dinner", "Ingen middag är planerad den dagen.")
             return {**action, **dish, "undo": []}
-        if kind == "list_read":
-            lst = next((entry for entry in with_keep(lambda k: k.lists()) if entry.get("id") == action["list_id"]), None)
-            if lst is None or "items" not in lst:
-                raise ApiError(404, "no_list", f"Jag hittar inte listan {action['list']}.")
-            return {"type": kind, "list": action["list"], "undo": [],
-                    "private": {"items": [i["text"] for i in lst["items"] if not i["checked"]]}}
-        if kind == "day":
-            first = date.fromisoformat(action["date"])
-            found = calendar(action["start"], action["end"])
-            planned = [first + timedelta(days=n) for n in range(action["days"])]
-            return {"type": kind, "date": action["date"], "days": action["days"], "undo": [], "private": {
-                "calendars": found["calendars"], "events": found["events"],
-                "plan": with_store(lambda: day_plan.days(first, action["days"])) if day_plan else [],
-                "dinners": with_dinners(lambda d: d.titles(planned)) if dinners else {}}}
-        if kind == "find_event":
-            return {"type": kind, "search": action["search"], "undo": [], "private": find_events(action["search"])}
-        if kind == "weather":  # shown and read aloud by the page; "day" is for pages from before December 2026
-            tomorrow = action["date"] == (today_here() + timedelta(days=1)).isoformat()
-            return {**action, "day": "tomorrow" if tomorrow else "today", "undo": []}
-        if kind == "answer":
-            return {**action, "undo": []}
-        if kind in ("timer", "screen"):  # carried out by the page itself, and so is undoing it
-            return {**action, "undo": [] if action["action"] == "check" else [{"kind": "page"}]}
+        if kind in ("weather", "answer"):
+            return {**action, "undo": []}  # shown and read aloud by the iPad; nothing to change
         if kind == "undo":
             return {**undo_entry(voice_log.find()), "undo": []}
         if kind == "expense":
@@ -787,9 +724,7 @@ def create_app(
         raise ApiError(400, "unknown_action", "Unknown action.")
 
     def undo_step(step: dict) -> None:
-        if step["kind"] == "list":
-            with_keep(lambda k: k.take_back(step["list"], step.get("delete", ()), step.get("tick", ()), step.get("untick", ())))
-        elif step["kind"] == "list_item":  # commands logged before December 2026
+        if step["kind"] == "list_item":
             with_keep(lambda k: k.delete_item(step["list"], step["item"]))
         elif step["kind"] == "event":
             delete_event(step["calendar"], step["id"])
@@ -814,28 +749,24 @@ def create_app(
                     raise ApiError(exc.status, exc.code, f"Kunde inte ångra allt: {exc.message}") from exc
         voice_log.mark_undone(entry["id"])
         what = [describe_sv(a) for a in entry.get("done", [])]
-        return {"type": "undo", "entry": entry["id"], "what": " och ".join(w for w in what if w),
-                "on_page": any(step["kind"] == "page" for step in entry.get("undo", []))}
+        return {"type": "undo", "entry": entry["id"], "what": " och ".join(w for w in what if w)}
 
     def finish_command(request: Request, text: str, zone: ZoneInfo, done: list[dict], failed: list[str],
                        reply: str) -> dict:
         """Log the command and answer the iPad; undo steps stay on the server."""
         undo = [step for action in done for step in action.get("undo", [])]
-        kept = [{k: v for k, v in action.items() if k not in ("undo", "private")} for action in done]
-        shown = [{**k, **action.get("private", {})} for k, action in zip(kept, done)]
+        shown = [{k: v for k, v in action.items() if k != "undo"} for action in done]
         log_id = voice_log.add({
             "at": datetime.now(zone).isoformat(timespec="seconds"), "who": request.state.user[0],
-            "text": text, "done": kept, "failed": failed, "reply": reply, "undo": undo,
+            "text": text, "done": shown, "failed": failed, "reply": reply, "undo": undo,
         })
-        touched = {"list_items" if a["type"] == "list_ticked" else a["type"] for a in done}
-        if "undo" in touched:
-            touched |= {"list_items", "event", "expense", "day_plan", "dinner_change"}
+        touched = {a["type"] for a in done} | ({"list_items", "event", "expense", "day_plan", "dinner_change"} if "undo" in {a["type"] for a in done} else set())
         return {"text": text, "done": shown, "failed": failed, "reply": reply, "log_id": log_id,
                 "undoable": bool(undo), "touched": sorted(touched)}
 
     @app.post("/api/assistant")
     def run_assistant(request: Request, text: str = Body(..., embed=True),
-                      timezone: str = Body("Europe/Stockholm", embed=True), can: list[str] = Body([], embed=True)):
+                      timezone: str = Body("Europe/Stockholm", embed=True)):
         if assistant is None:
             raise ApiError(404, "assistant_off", "Set ANTHROPIC_API_KEY to use voice commands.")
         try:
@@ -853,10 +784,10 @@ def create_app(
             lists_future, calendars_future = pool.submit(checklists), pool.submit(writable_calendars)
             names = lists_future.result(), calendars_future.result()
         context_done = time.monotonic()
-        offers = {name for name, on in (("weather", settings.demo or settings.weather_configured), ("day_plan", day_plan),
-                                        ("dinner", dinners)) if on} | (ON_THE_PAGE & set(can))
         try:
-            plan = assistant.plan(text, *names, zone, datetime.now(zone), offers)
+            plan = assistant.plan(text, *names, zone, datetime.now(zone),
+                                  weather=settings.demo or settings.weather_configured,
+                                  day_plan=day_plan is not None, dinners=dinners is not None)
         except AssistantError as exc:  # logged too, so a failed command shows up in the voice log
             return finish_command(request, text, zone, [], [str(exc)], "")
         planned = time.monotonic()
@@ -883,7 +814,7 @@ def create_app(
     @app.post("/api/voice/log/{entry_id}/undo")
     def undo_logged(entry_id: str):
         result = undo_entry(voice_log.find(entry_id))
-        return {"ok": True, "what": result["what"], "on_page": result["on_page"]}
+        return {"ok": True, "what": result["what"]}
 
     @app.post("/api/voice/report")
     def voice_report(request: Request, problem: str = Body("", embed=True), standalone: bool = Body(False, embed=True)):

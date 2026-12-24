@@ -1,4 +1,4 @@
-"""Weather from Open-Meteo (free, no API key): now, today and the week ahead for one place."""
+"""Weather from Open-Meteo (free, no API key): now, today and tomorrow for one place."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ def fetch_weather(lat: float, lon: float, place: str) -> dict:
             "latitude": lat,
             "longitude": lon,
             "timezone": "auto",
-            "forecast_days": 8,
+            "forecast_days": 2,
             "wind_speed_unit": "ms",
             "current": "temperature_2m,weather_code,is_day",
             "hourly": "temperature_2m,weather_code,precipitation_probability,is_day",

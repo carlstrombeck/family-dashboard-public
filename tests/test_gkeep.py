@@ -103,11 +103,7 @@ def test_private_lists_cannot_be_changed_from_the_dashboard(notes):
     with pytest.raises(gkeep.ItemNotFound):
         keep.set_checked(secret.id, secret.items[0].id, True)
     with pytest.raises(gkeep.ItemNotFound):
-        keep.add_items(secret.id, ["peek"])
-    with pytest.raises(gkeep.ItemNotFound):
-        keep.tick_off(secret.id, ["gift"])
-    with pytest.raises(gkeep.ItemNotFound):
-        keep.take_back(secret.id, delete=[secret.items[0].id])
+        keep.add_item(secret.id, "peek")
 
 
 def test_tick_and_add_on_family_list(notes):
@@ -115,18 +111,18 @@ def test_tick_and_add_on_family_list(notes):
     shopping = notes[0]
     result = keep.set_checked(shopping.id, shopping.items[0].id, True)
     assert result["items"][0]["checked"] is True
-    result, _ = keep.add_items(shopping.id, ["  Ägg  "])
+    result = keep.add_item(shopping.id, "  Ägg  ")
     assert [i["text"] for i in result["items"]] == ["Mjölk", "Bröd", "Ägg"]
     assert fake.syncs == 2
     with pytest.raises(gkeep.KeepError):
-        keep.add_items(shopping.id, ["   "])
+        keep.add_item(shopping.id, "   ")
 
 
 def test_move_item_on_family_list(notes):
     keep, _ = keep_for(notes)
     shopping = notes[0]
     for text in ("Ägg", "Kaffe"):
-        keep.add_items(shopping.id, [text])
+        keep.add_item(shopping.id, text)
     ids = {i.text: i.id for i in shopping.items}
     order = lambda result: [i["text"] for i in result["items"]]  # noqa: E731
     assert order(keep.move_item(shopping.id, ids["Kaffe"], None)) == ["Kaffe", "Mjölk", "Bröd", "Ägg"]
@@ -145,58 +141,14 @@ def test_move_item_on_family_list(notes):
 def test_add_several_items_and_delete_one(notes):
     keep, _ = keep_for(notes)
     shopping = notes[0]
-    result, added = keep.add_items(shopping.id, ["Te", "  ", "Kaffe"])
-    ids = [a["id"] for a in added]
+    result, ids = keep.add_items(shopping.id, ["Te", "  ", "Kaffe"])
     assert [i["text"] for i in result["items"]] == ["Mjölk", "Bröd", "Te", "Kaffe"] and len(ids) == 2
     result = keep.delete_item(shopping.id, ids[0])
     assert [i["text"] for i in result["items"]] == ["Mjölk", "Bröd", "Kaffe"]
     with pytest.raises(gkeep.ItemNotFound):
         keep.delete_item(shopping.id, ids[0])
-    result = keep.take_back(shopping.id, delete=ids)  # one is already gone
+    result = keep.delete_items(shopping.id, ids)  # one is already gone
     assert [i["text"] for i in result["items"]] == ["Mjölk", "Bröd"]
-
-
-def state(result):
-    return [f"{'x ' if i['checked'] else ''}{i['text']}" for i in result["items"]]
-
-
-def test_adding_what_is_on_the_list_already(notes):
-    keep, _ = keep_for(notes)
-    shopping = notes[0]
-    keep.add_items(shopping.id, ["Tomater", "Mjölk, 2 l"])
-    keep.set_checked(shopping.id, shopping.items[0].id, True)  # the milk is bought
-    result, added = keep.add_items(shopping.id, ["mjölk", "tomat", "Smör", "smör"])
-    # Bought before: unticked and put last, not added again. Still to buy: left alone.
-    assert state(result) == ["Bröd", "Tomater", "Mjölk, 2 l", "Mjölk", "Smör"]
-    assert [(a["text"], a["was"]) for a in added] == [("Mjölk", "ticked"), ("Tomater", "open"), ("Smör", None), ("Smör", "open")]
-    # Undoing it ticks the milk again and removes the butter.
-    result = keep.take_back(shopping.id, delete=[added[2]["id"]], tick=[added[0]["id"]])
-    assert state(result) == ["Bröd", "Tomater", "Mjölk, 2 l", "x Mjölk"]
-
-
-def test_adding_what_a_phone_just_bought_or_removed(notes):
-    keep, fake = keep_for(notes)
-    shopping = notes[0]
-    keep.lists()
-
-    def on_the_phone():  # what the next sync brings: the milk was bought and the bread deleted
-        fake.sync = lambda: None
-        milk, bread = shopping.items
-        milk.checked = True
-        bread.delete()
-
-    fake.sync = on_the_phone
-    result, _ = keep.add_items(shopping.id, ["Mjölk", "Bröd"])
-    assert state(result) == ["Mjölk", "Bröd"]
-
-
-def test_ticking_off_by_name(notes):
-    keep, _ = keep_for(notes)
-    shopping = notes[0]
-    result, ticked, missing = keep.tick_off(shopping.id, ["mjölken", "ost"])
-    assert state(result) == ["x Mjölk", "Bröd"] and [t["text"] for t in ticked] == ["Mjölk"] and missing == ["ost"]
-    assert keep.tick_off(shopping.id, ["mjölk"])[1:] == ([], ["mjölk"])  # it's ticked already
-    assert state(keep.take_back(shopping.id, untick=[ticked[0]["id"], "gone"])) == ["Mjölk", "Bröd"]
 
 
 def test_title_mode_still_works(notes):

@@ -2,7 +2,7 @@
 
 Kept in the store (the family's Supabase table) under one key, newest first, capped at MAX_ENTRIES,
 so any iPad or phone sees the same log and "ASCA, ångra" (the wake word is configurable) works
-wherever the command was given. What a command looked up (events, what's on a list) isn't kept.
+wherever the command was given.
 """
 
 from __future__ import annotations
@@ -33,10 +33,10 @@ def is_undo(text: str, wake_words: tuple[str, ...] = ("ASCA",)) -> bool:
 def describe_sv(action: dict) -> str:
     """A few Swedish words for what an action did, for "Jag har ångrat …"."""
     kind = action.get("type")
-    if kind in ("list_items", "list_ticked"):
-        items = [i for i in action.get("items", []) if i not in action.get("there", [])]
+    if kind == "list_items":
+        items = action.get("items", [])
         what = f"{', '.join(items[:-1])} och {items[-1]}" if len(items) > 1 else (items[0] if items else "")
-        return f"{'bockningen av ' if kind == 'list_ticked' else ''}{what} i {action.get('list', 'listan')}"
+        return f"{what} i {action.get('list', 'listan')}"
     if kind == "event":
         return f"{action.get('title', 'händelsen')} i kalendern"
     if kind == "expense":
@@ -65,9 +65,10 @@ class VoiceLog:
         self._store.set(KEY, {"entries": entries[:MAX_ENTRIES]})
 
     def add(self, entry: dict) -> str:
-        done = [{**action, "text": action.get("text", "")[:MAX_ANSWER_IN_LOG]} if action.get("type") == "answer" else action
-                for action in entry.get("done", [])]
-        entry = {**entry, "done": done, "id": secrets.token_hex(6), "undone": False}
+        entry = {**entry, "id": secrets.token_hex(6), "undone": False}
+        for action in entry.get("done", []):
+            if action.get("type") == "answer":
+                action["text"] = action.get("text", "")[:MAX_ANSWER_IN_LOG]
         with self._lock:
             try:
                 self._save([entry, *self.entries()])

@@ -10,7 +10,6 @@ from urllib.parse import quote
 
 API = "https://www.googleapis.com/calendar/v3"
 DEFAULT_COLOR = "#8e8e93"
-MAX_PAGES = 4  # of 250 events: a whole year in a busy calendar
 WRITE_ROLES = ("owner", "writer")
 # Tags events created from the dashboard; only those can be deleted (undo) from it.
 MARKER_KEY = "familyDashboard"
@@ -109,22 +108,19 @@ def normalize_event(event: dict, calendar_id: str) -> dict | None:
 
 
 def fetch_events(session, calendar: CalendarRef, time_min: datetime, time_max: datetime) -> list[dict]:
-    params = {
-        "timeMin": time_min.isoformat(),
-        "timeMax": time_max.isoformat(),
-        "singleEvents": "true",
-        "orderBy": "startTime",
-        "maxResults": 250,
-    }
-    events: list[dict | None] = []
-    for _ in range(MAX_PAGES):
-        resp = session.get(f"{API}/calendars/{quote(calendar.id, safe='')}/events", params=params, timeout=15)
-        resp.raise_for_status()
-        data = resp.json()
-        events += [normalize_event(e, calendar.id) for e in data.get("items", [])]
-        if not data.get("nextPageToken"):
-            break
-        params = {**params, "pageToken": data["nextPageToken"]}
+    resp = session.get(
+        f"{API}/calendars/{quote(calendar.id, safe='')}/events",
+        params={
+            "timeMin": time_min.isoformat(),
+            "timeMax": time_max.isoformat(),
+            "singleEvents": "true",
+            "orderBy": "startTime",
+            "maxResults": 250,
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    events = (normalize_event(e, calendar.id) for e in resp.json().get("items", []))
     return [e for e in events if e]
 
 

@@ -28,7 +28,7 @@ def _check_action(expected: dict, actual: dict) -> list[str]:
         elif key == "item_count":
             if len(actual.get("items", [])) != want:
                 problems.append(f"item_count: want {want}, got {actual.get('items')}")
-        elif key.endswith("_keywords"):  # title, location, search, label or dish
+        elif key in ("title_keywords", "location_keywords"):
             field = key.split("_")[0]
             missing = [k for k in want if _fold(k) not in _fold(actual.get(field))]
             if missing:

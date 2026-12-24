@@ -28,8 +28,6 @@ from gkeepapi.node import List as KeepList
 from gkeepapi.node import NewListItemPlacementValue
 from gkeepapi.node import TopLevelNode
 
-from .words import meant, same_thing
-
 log = logging.getLogger(__name__)
 
 SYNC_INTERVAL = 20  # seconds between background syncs when the iPad polls
@@ -272,56 +270,20 @@ class KeepLists:
             self._sync(force=True)
             return serialize(note)
 
-    def add_items(self, list_id: str, texts: Sequence[str]) -> tuple[dict, list[dict]]:
-        """Put items at the bottom of a list. What's already there isn't added twice, and an item that was ticked
-        off is unticked and moved down instead, so a shopping list doesn't fill up with old copies.
+    def add_item(self, list_id: str, text: str) -> dict:
+        return self.add_items(list_id, [text])[0]
 
-        Returns the list, and what happened to each text: {"id", "text", "was": None | "ticked" | "open"}.
-        """
+    def add_items(self, list_id: str, texts: Sequence[str]) -> tuple[dict, list[str]]:
+        """Add items at the bottom; returns the list and the new items' ids."""
         texts = [t for t in (" ".join(t.split())[:MAX_ITEM_LENGTH] for t in texts) if t]
         if not texts:
             raise KeepError("Type something to add.")
         with self._lock:
-            note = self._shown_list(self._client(), list_id)
-            added = [self._add(note, text) for text in texts]
+            keep = self._client()
+            note = self._shown_list(keep, list_id)
+            ids = [note.add(text, False, NewListItemPlacementValue.Bottom).id for text in texts]
             self._sync(force=True)
-            # A phone may have deleted or ticked off the old item since we last heard: then it's wanted again.
-            left = {i.id for i in note.items if not i.checked}
-            if gone := [a for a in added if a["id"] not in left]:
-                for a in gone:
-                    a.update(self._add(note, a["text"]))
-                self._sync(force=True)
-            return serialize(note), added
-
-    @staticmethod
-    def _add(note: KeepList, text: str) -> dict:
-        same = [i for i in note.items if same_thing(i.text, text)]
-        item = next((i for i in same if not i.checked), same[0] if same else None)
-        if item is None:
-            return {"id": note.add(text, False, NewListItemPlacementValue.Bottom).id, "text": text, "was": None}
-        if not item.checked:
-            return {"id": item.id, "text": item.text, "was": "open"}
-        item.checked = False
-        if not item.indented:
-            item.sort = min(int(i.sort) for i in note.items) - KeepList.SORT_DELTA
-        return {"id": item.id, "text": item.text, "was": "ticked"}
-
-    def tick_off(self, list_id: str, names: Sequence[str]) -> tuple[dict, list[dict], list[str]]:
-        """Tick the items somebody means by these names; returns the list, those items and the names not found."""
-        with self._lock:
-            note = self._shown_list(self._sync(), list_id)
-            ticked, missing = [], []
-            for name in names:
-                left = [i for i in note.items if not i.checked]
-                index = meant(name, [i.text for i in left])
-                if index is None:
-                    missing.append(name)
-                else:
-                    left[index].checked = True
-                    ticked.append({"id": left[index].id, "text": left[index].text})
-            if ticked:
-                self._sync(force=True)
-            return serialize(note), ticked, missing
+            return serialize(note), ids
 
     def delete_item(self, list_id: str, item_id: str) -> dict:
         """Undo for items added by voice."""
@@ -331,19 +293,13 @@ class KeepLists:
             self._sync(force=True)
             return serialize(note)
 
-    def take_back(self, list_id: str, delete: Collection[str] = (), tick: Collection[str] = (),
-                  untick: Collection[str] = ()) -> dict:
+    def delete_items(self, list_id: str, item_ids: Sequence[str]) -> dict:
         """Undo for several at once. What's already gone is fine."""
         with self._lock:
             note = self._shown_list(self._client(), list_id)
-            if not {i.id for i in note.items}.issuperset([*delete, *tick, *untick]):  # another server's, since our last sync?
+            if not {i.id for i in note.items}.issuperset(item_ids):  # added by another server since our last sync?
                 note = self._shown_list(self._sync(force=True), list_id)
-            for item in note.items:
-                if item.id in delete:
-                    item.delete()
-                elif item.id in tick:
-                    item.checked = True
-                elif item.id in untick:
-                    item.checked = False
+            for item in [i for i in note.items if i.id in item_ids]:
+                item.delete()
             self._sync(force=True)
             return serialize(note)

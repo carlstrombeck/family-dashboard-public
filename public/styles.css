@@ -89,11 +89,9 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
   font-variant-numeric: tabular-nums;
 }
 
-.clock, .today-label, .topbar-right { flex: none; }
-.today-label { line-height: 1.2; white-space: nowrap; }
+.today-label { line-height: 1.2; }
 .weekday { font-size: 28px; font-weight: 650; letter-spacing: -0.01em; }
 .fulldate { font-size: 20px; color: var(--muted); }
-.fulldate .short { display: none; }
 
 .topbar-right {
   margin-left: auto;
@@ -104,9 +102,7 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
   gap: 6px;
 }
 
-.family-title { font-size: 16px; font-weight: 600; color: var(--muted); white-space: nowrap; }
-.family-title:empty { display: none; }
-.family-title:not(:empty) + .status.ok .status-text { display: none; } /* the green dot will do */
+.family-title { font-size: 18px; font-weight: 600; color: var(--muted); }
 
 .status {
   display: flex;
@@ -116,8 +112,9 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
   color: var(--faint);
 }
 .status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
-.top-row, .header-links { display: flex; align-items: center; gap: 8px; }
-.top-row { gap: 12px; }
+.header-links { display: flex; gap: 8px; }
+button.setup-link { border: 0; display: inline-flex; align-items: center; gap: 6px; }
+button.setup-link svg { width: 14px; height: 14px; fill: currentColor; }
 #apps-link { position: relative; }
 #apps-link.has-attention::after {
   content: "";
@@ -171,17 +168,12 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 }
 @keyframes pling { 50% { transform: scale(1.35); } }
 .setup-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
   white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
   color: var(--muted);
   text-decoration: none;
-  padding: 0 14px;
-  border: 0;
+  padding: 5px 12px;
   border-radius: 999px;
   background: var(--panel);
   box-shadow: var(--shadow);
@@ -194,8 +186,8 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   text-decoration: none;
   white-space: nowrap;
 }
-.setup-link svg { width: 15px; height: 15px; fill: currentColor; }
-.round {
+.top-actions { display: flex; gap: 8px; }
+.refresh {
   width: 34px;
   height: 34px;
   border: 0;
@@ -206,8 +198,8 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   display: grid;
   place-items: center;
 }
-.round svg { width: 18px; height: 18px; fill: currentColor; }
-.round.spinning svg { animation: spin 0.8s linear infinite; }
+.refresh svg { width: 18px; height: 18px; fill: currentColor; }
+.refresh.spinning svg { animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .voice { display: flex; gap: 8px; }
 .voice[hidden] { display: none; }
@@ -273,13 +265,6 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .sheet-weather .weather-icon { font-size: 72px; }
 .sheet-weather .weather-temp { font-size: 64px; }
 .sheet-weather .weather-label { font-size: 20px; text-transform: capitalize; }
-.sheet-list { margin: 0; padding: 0; list-style: none; columns: 260px auto; column-gap: 28px; }
-.sheet-list li { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 21px; break-inside: avoid; overflow-wrap: anywhere; }
-.sheet-days .day, .sheet-days .day.today { margin: 0; padding: 12px 0 0; border: 0; background: none; }
-.sheet-days > div + div { margin-top: 12px; border-top: 1px solid var(--line); }
-.day-notes { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 12px; }
-.day-notes span { padding: 5px 12px; border-radius: 999px; background: var(--bg); font-size: 16px; }
-.sheet-timers { margin-right: auto; align-self: center; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sheet-hours { display: flex; gap: 18px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); overflow-x: auto; }
 .voice-bubble.error { box-shadow: var(--shadow), 0 0 0 2px var(--bad); }
 .status.ok .dot { background: var(--ok); }
@@ -296,19 +281,17 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 
 /* ---------- weather ---------- */
 
-/* When it gets tight, the later hours give way: they'd be on a second row, which isn't shown. */
-.weather { margin-left: auto; min-width: min-content; display: flex; align-items: center; gap: 18px; }
-.weather:not([hidden]) + .topbar-right { margin-left: 4px; }
-.weather-main { flex: none; display: flex; align-items: center; gap: 10px; }
+.weather { margin-left: auto; display: flex; align-items: center; gap: 18px; }
+.weather:not([hidden]) + .topbar-right { margin-left: 28px; }
+.weather-main { display: flex; align-items: center; gap: 10px; }
 .weather-icon { font-size: 52px; line-height: 1; }
 .weather-temp { font-size: 44px; font-weight: 300; font-variant-numeric: tabular-nums; }
-.weather-text { line-height: 1.25; white-space: nowrap; }
-.weather-text span { white-space: nowrap; }
+.weather-text { line-height: 1.25; }
 .weather-label { font-size: 17px; font-weight: 650; }
 .weather-range { font-size: 17px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .weather-extra { font-size: 15px; color: var(--muted); }
-.weather-hours { flex: 0 1 auto; min-width: 48px; height: 62px; overflow: hidden; display: flex; flex-wrap: wrap; gap: 14px; padding-left: 16px; border-left: 1px solid var(--line); }
-.weather-hour { height: 62px; min-width: 30px; text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; }
+.weather-hours { display: flex; gap: 14px; padding-left: 16px; border-left: 1px solid var(--line); }
+.weather-hour { text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; }
 .weather-hour .h { color: var(--muted); font-size: 13px; }
 .weather-hour .i { font-size: 22px; line-height: 1.2; }
 
@@ -489,8 +472,8 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .spotify + .weather { margin-left: auto; }
 /* Date, weather and buttons keep their size; Spotify gets what is left between them. */
 @media (min-width: 1560px) {
-  .topbar .weather { flex: 0 4 auto; }
-  .topbar .spotify { min-width: 330px; }
+  .topbar .today-label, .topbar .weather, .topbar-right { flex: none; }
+  .fulldate, .weekday { white-space: nowrap; }
 }
 /* No room in the header: a tile among the others (placeSpotify in app.js). */
 .column .spotify { margin-left: 0; flex: none; overflow: hidden; border-radius: var(--radius); }
@@ -583,38 +566,6 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .recipe { font-size: 19px; line-height: 1.45; }
 .recipe h3 { margin: 16px 0 6px; font-size: 16px; color: var(--muted); }
 .recipe ul, .recipe ol { margin: 0; padding-left: 24px; }
-.recipe ol li { margin-bottom: 8px; }
-.timer { display: flex; align-items: center; gap: 8px; }
-.timer + .timer { margin-top: 10px; }
-.timer-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0; border: 0; background: none; text-align: left; }
-/* What's left as a slice that gets smaller, so it says something to those who can't tell the time. */
-.timer-disk { --left: 360deg; flex: none; width: 54px; height: 54px; border-radius: 50%; border: 3px solid var(--accent);
-  background: conic-gradient(var(--accent) var(--left), transparent 0) content-box; padding: 3px; }
-.timer-text { min-width: 0; display: flex; flex-direction: column; }
-.timer-label { font-size: 15px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.timer-left { font-size: 34px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.timer.up .timer-left { color: var(--ok); font-size: 26px; }
-.timer-chip { display: inline; padding: 0 10px; border: 1.5px solid var(--accent); border-radius: 999px; background: none; color: var(--accent);
-  font-weight: 650; line-height: 1.25; white-space: nowrap; }
-.timer-chip::before { content: "⏱ "; }
-.timer-minutes { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin: 16px 0; }
-.timer-minutes button { min-height: 64px; border: 0; border-radius: 14px; background: var(--bg); font-size: 16px; color: var(--muted); }
-.timer-minutes b { font-size: 28px; font-weight: 650; color: var(--text); }
-.timer-note { margin: 0; font-size: 15px; color: var(--muted); }
-.overlay.big-timer { z-index: 25; align-content: center; gap: 2vh; }
-.big-timer .timer-disk { width: min(68vw, 62vh); height: min(68vw, 62vh); border-width: 8px; padding: 10px; }
-.big-timer .timer-left { font-size: min(18vw, 15vh); }
-.big-timer .timer-label { font-size: 26px; }
-.overlay.ringing { z-index: 70; align-content: center; gap: 3vh; padding: 24px; background: var(--accent); color: #fff; text-align: center; cursor: pointer;
-  animation: ring-glow 1.4s ease-in-out infinite; }
-.ringing h2 { font-size: clamp(34px, 7vw, 84px); overflow-wrap: anywhere; }
-.ring-bell { font-size: clamp(72px, 16vh, 170px); line-height: 1; animation: ring-shake 1.4s ease-in-out infinite; }
-.ring-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
-.ring-buttons button { padding: 18px 30px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.2); color: #fff; font-size: 22px; font-weight: 650; }
-.ring-buttons .ring-stop { padding: 18px 54px; background: #fff; color: #a8430f; }
-@keyframes ring-glow { 50% { background: color-mix(in srgb, var(--accent) 82%, #000); } }
-@keyframes ring-shake { 10%, 30% { transform: rotate(-14deg); } 20%, 40% { transform: rotate(14deg); } 50% { transform: none; } }
-@media (prefers-reduced-motion: reduce) { .ringing, .ring-bell { animation: none; } }
 .countdown h2 { font-size: 17px; color: var(--accent); }
 .countdown .panel-head { padding: 13px 20px 6px; }
 .cd-time { display: flex; gap: 14px; align-items: baseline; }
@@ -705,7 +656,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 @container (min-width: 700px) {
   .days { display: grid; grid-template-columns: repeat(auto-fit, minmax(204px, 1fr)); gap: 12px 20px; }
   .days .day, .days .day.today { border-top: 0; padding: 12px; margin: 0; }
-  .days .day-head { column-gap: 8px; }
+  .days .day-head { flex-wrap: wrap; column-gap: 8px; }
   .days .event { grid-template-columns: 58px minmax(0, 1fr); }
   .more-days { margin-top: 10px; }
 }
@@ -720,8 +671,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   margin-bottom: 6px;
 }
 .day-name { font-size: 19px; font-weight: 700; }
-.day-date { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; color: var(--muted); }
-.day-weather { margin-left: auto; white-space: nowrap; font-size: 15px; color: var(--muted); }
+.day-date { font-size: 16px; color: var(--muted); }
 .day.weekend .day-name { color: var(--accent); }
 
 .day.today {
@@ -936,7 +886,6 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 /* ---------- lists ---------- */
 
 .add {
-  position: relative;
   display: flex;
   gap: 8px;
   padding: 0 20px 8px;
@@ -953,7 +902,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   outline: none;
 }
 .add input:focus { border-color: var(--accent); }
-.add > button {
+.add button {
   flex: none;
   width: 48px;
   border-radius: 12px;
@@ -964,11 +913,6 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   line-height: 1;
 }
 
-/* What's been on the list before, over the list while somebody types. */
-.before { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 20px 10px;
-  background: var(--panel); box-shadow: 0 10px 12px -8px rgba(0, 0, 0, 0.2); }
-.before:empty { display: none; }
-.before .chip { max-width: 100%; padding: 9px 16px; font-size: 17px; }
 .items { list-style: none; margin: 0; padding: 0; }
 .item {
   width: 100%;
@@ -1137,24 +1081,13 @@ body.amb-fog::after {
 
 @media (max-width: 1100px) {
   .topbar { gap: 20px; }
+  #setup-link span[data-i18n] { display: none; } /* the cog will do */
+}
+@media (max-width: 1000px) {
   .time { font-size: 64px; }
-  .fulldate { font-size: 17px; }
-  .status.ok .status-text, #arrange span { display: none; }
-  .setup-link { padding: 0 10px; }
   .weather-hours { display: none; }
-  .weather-main { flex: 0 1 auto; }
-  .weather-text { white-space: normal; }
   .weather-icon { font-size: 40px; }
   .weather-temp { font-size: 34px; }
-}
-@media (max-width: 960px) {
-  .topbar { gap: 14px; }
-  .family-title { display: none; }
-  .fulldate .long { display: none; }
-  .fulldate .short { display: inline; }
-}
-@media (max-width: 800px) {
-  .weather-text { display: none; }
 }
 
 /* ---------- phones: stack and let the page scroll ---------- */
@@ -1164,21 +1097,19 @@ body.amb-fog::after {
   .time { font-size: 48px; }
   .weekday { font-size: 22px; }
   .fulldate { font-size: 16px; }
-  .fulldate .long { display: inline; }
-  .fulldate .short { display: none; }
-  /* Three rows: the time and date, the weather and status, voice and the tools. */
-  .topbar { flex-wrap: wrap; gap: 8px; }
-  .today-label { margin-left: 6px; }
-  .topbar::before, .topbar::after { content: ""; order: 1; width: 100%; margin-top: -8px; }
-  .topbar::before { order: 3; }
-  .topbar-right, .top-row { display: contents; }
+  .family-title { display: none; }
+  /* Three rows: the time and date, the weather and links, the status and voice. */
+  .topbar { flex-wrap: wrap; gap: 8px 14px; }
+  .topbar::after { content: ""; order: 1; width: 100%; }
+  .topbar-right { display: contents; }
   .weather { order: 2; margin: 0; }
-  .weather-text { display: block; }
   .status { order: 2; margin-left: auto; }
-  .voice, .header-links { order: 4; gap: 6px; }
-  .voice { margin-right: auto; }
-  .setup-link { padding: 0 8px; }
-  #refresh { display: none; } /* the browser has its own */
+  .status.ok .status-text { display: none; }
+  .header-links { order: 3; }
+  .top-actions { order: 3; margin-left: auto; }
+  .refresh, #arrange span { display: none; } /* a tap on the time refreshes too */
+  #arrange { padding: 5px 10px; }
+  #arrange svg { width: 17px; height: 17px; }
   .grid { display: flex; flex-direction: column; }
   .column { overflow: visible; }
   .column > .tile, .column > .tile.shrinks { flex: none; min-height: 0; }
@@ -1195,10 +1126,7 @@ body.amb-fog::after {
   .week { flex: none; height: 560px; }
 }
 
-@media (max-width: 380px) {
-  .fulldate .long { display: none; }
-  .fulldate .short { display: inline; }
-}
+/* ---------- setup page ---------- */
 
 /* ---------- the dark clock at night (night.js) ---------- */
 
@@ -1212,8 +1140,6 @@ body.amb-fog::after {
 .night > * { transform: translate(var(--x, 0), var(--y, 0)); max-width: 80vw; }
 .night-time { font-size: min(27vw, 44vh); font-weight: 200; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .night-line { font-size: clamp(17px, 2.3vw, 34px); color: #6f5746; }
-
-/* ---------- setup page ---------- */
 
 body.setup { display: block; height: auto; overflow: auto; }
 .setup main { max-width: 760px; margin: 0 auto; padding: 24px 0 48px; }
