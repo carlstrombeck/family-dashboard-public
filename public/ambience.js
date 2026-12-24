@@ -176,7 +176,7 @@ function readLedges(t) {
   if (t - ledgesAt < 2000) return;
   ledgesAt = t;
   const found = [];
-  for (const el of document.querySelectorAll(".panel")) {
+  for (const el of document.querySelectorAll(".panel, .lists .spotify:not([hidden])")) {
     const r = el.getBoundingClientRect();
     if (r.width < 60 || r.height < 20 || r.top < 30 || r.top > height) continue;
     found.push({ x1: r.left + CORNER, x2: r.right - CORNER, y: Math.round(r.top) });

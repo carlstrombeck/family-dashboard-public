@@ -801,16 +801,19 @@ async function loadSpotify() {
   renderSpotify();
 }
 
+const SP_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
+const SP_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
+
 function renderSpotify() {
   const sp = state.spotify;
   $("spotify-panel").hidden = !sp;
-  fitSide();
   if (!sp) return;
   const item = sp.item;
   $("spotify-panel").classList.toggle("idle", !item);
   $("sp-title").textContent = item ? item.title : t.spNothing;
   $("sp-artist").textContent = item ? item.artist : t.spStart;
-  $("sp-device").textContent = sp.device && sp.device.name ? `🔊 ${sp.device.name}` : "";
+  $("sp-device").textContent = sp.device && sp.device.name ? sp.device.name : "";
+  $("sp-logo").href = (item && item.url) || "https://open.spotify.com";
   const art = $("sp-art");
   if (item && item.image) {
     if (art.dataset.src !== item.image) {
@@ -819,10 +822,10 @@ function renderSpotify() {
     }
   } else {
     delete art.dataset.src;
-    art.replaceChildren(h("span", {}, "♫"));
+    art.replaceChildren(h("span", { class: "sp-note" }, "♫"));
   }
   const play = $("sp-play");
-  play.textContent = sp.playing ? "⏸︎" : "▶︎";
+  play.innerHTML = sp.playing ? SP_PAUSE : SP_PLAY;
   play.classList.toggle("on", sp.playing);
   tickSpotify();
 }
@@ -1178,17 +1181,27 @@ function listPanel(key) {
 // The right-hand column holds the balances (and the finances link) and the second half of the lists.
 function fitSide() {
   const shown = (id) => !$(id).hidden && $("side").contains($(id));
-  const empty = !shown("accounts-panel") && !shown("countdown-panel") && !shown("trips-panel") && !shown("spotify-panel")
+  const empty = !shown("accounts-panel") && !shown("countdown-panel") && !shown("trips-panel")
     && !$("more-lists").childElementCount;
   $("side").hidden = empty;
   document.body.classList.toggle("no-side", empty);
 }
 
+// Spotify lives in the header between the date and the weather when the screen is wide enough,
+// otherwise last in the middle column.
+const wideHeader = matchMedia("(min-width: 1560px)");
+
+function placeSpotify() {
+  if (wideHeader.matches) $("weather").before($("spotify-panel"));
+  else $("lists").append($("spotify-panel"));
+}
+wideHeader.addEventListener("change", placeSpotify);
+
 function placeLists(panels) {
   $("side").prepend($("countdown-panel"), $("trips-panel"));
   const split = Math.ceil(panels.length / 2);
-  // Spotify sits under the lists in the middle column, which usually has room to spare.
   $("lists").replaceChildren(...panels.slice(0, split), $("spotify-panel"));
+  placeSpotify();
   $("more-lists").replaceChildren(...panels.slice(split));
   state.compactLists = null;
   fitSide();
@@ -1208,8 +1221,9 @@ function arrangeTiles() {
   if (short === state.compactLists) return;
   state.compactLists = short;
   const tiles = [$("countdown-panel"), $("trips-panel")];
-  if (short) $("spotify-panel").before(...tiles);
+  if (short) $("lists").append(...tiles);
   else $("side").prepend(...tiles);
+  placeSpotify();
   fitSide();
 }
 

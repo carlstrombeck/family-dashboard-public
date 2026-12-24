@@ -316,22 +316,51 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .lists .panel { flex: 0 1 auto; }
 .side .lists { flex: 0 1 auto; min-height: 0; }
 .side .accounts { flex: none; }
-.panel.spotify { flex: none; flex-direction: row; align-items: center; gap: 14px; padding: 12px 16px 12px 12px; }
-.sp-art { width: 64px; height: 64px; flex: none; border-radius: 10px; overflow: hidden; background: var(--accent-soft);
-  display: grid; place-items: center; font-size: 26px; color: var(--accent); }
+/* Spotify, in the header between the date and the weather, dressed the way Spotify dresses. */
+.spotify {
+  --sp-green: #1ed760;
+  margin-left: auto;
+  flex: 0 1 460px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px 10px 10px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #1f1f1f, #121212);
+  color: #fff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+.spotify + .weather { margin-left: auto; }
+/* Date, weather and buttons keep their size; Spotify gets what is left between them. */
+@media (min-width: 1560px) {
+  .topbar .today-label, .topbar .weather, .topbar-right { flex: none; }
+  .fulldate, .weekday { white-space: nowrap; }
+}
+/* No room in the header: under the lists instead (placeSpotify in app.js). */
+.lists .spotify { margin-left: 0; flex: none; }
+.sp-art { width: 62px; height: 62px; flex: none; border-radius: 6px; overflow: hidden; background: #282828;
+  display: grid; place-items: center; }
 .sp-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.sp-main { flex: 1; min-width: 0; }
-.sp-title { font-size: 17px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-artist { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-bar { height: 4px; border-radius: 2px; background: var(--line); margin: 7px 0 4px; overflow: hidden; }
-.sp-bar i { display: block; height: 100%; width: 0; background: #1db954; border-radius: 2px; transition: width 1s linear; }
+.sp-note { font-size: 26px; color: var(--sp-green); }
+.sp-main { flex: 1; min-width: 0; line-height: 1.25; }
+.sp-top { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; min-width: 0; }
+.sp-logo { display: inline-flex; align-items: center; gap: 5px; color: #fff; text-decoration: none; flex: none;
+  font-size: 12px; font-weight: 700; letter-spacing: 0.01em; }
+.sp-logo svg { width: 18px; height: 18px; fill: var(--sp-green); }
+.sp-device { font-size: 12px; color: var(--sp-green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sp-device:not(:empty)::before { content: "· "; color: #a7a7a7; }
+.sp-title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-artist { font-size: 13px; color: #b3b3b3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-bar { height: 3px; border-radius: 2px; background: #4d4d4d; margin-top: 6px; overflow: hidden; }
+.sp-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 2px; transition: width 1s linear; }
 .spotify.idle .sp-bar { display: none; }
-.sp-foot { display: flex; align-items: center; gap: 8px; }
-.sp-device { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.sp-controls { margin-left: auto; display: flex; gap: 4px; flex: none; }
-.sp-controls button { width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: var(--text);
-  font-size: 16px; cursor: pointer; display: grid; place-items: center; }
-.sp-controls .sp-play { background: #1db954; color: #fff; }
+.sp-controls { display: flex; align-items: center; gap: 2px; flex: none; }
+.sp-controls button { width: 38px; height: 38px; border: 0; border-radius: 50%; background: transparent; color: #b3b3b3;
+  cursor: pointer; display: grid; place-items: center; padding: 0; }
+.sp-controls svg { width: 20px; height: 20px; fill: currentColor; }
+.sp-controls .sp-play { width: 44px; height: 44px; background: var(--sp-green); color: #000; }
+.sp-controls .sp-play svg { width: 22px; height: 22px; }
 .sp-controls button:active { transform: scale(0.92); }
 /* Trips give way first when the right-hand column is short of room: they scroll inside their tile. */
 .panel.trips { flex: 0 4 auto; min-height: 120px; }
