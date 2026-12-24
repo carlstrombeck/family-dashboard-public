@@ -120,12 +120,12 @@ class Dinners:
                 recent.append(days.pop(iso)["title"])
         self._store.set(KEY, {"days": days, "recent": recent[-REMEMBER:]})
 
-    def upcoming(self, today: date, away) -> list[dict]:
-        """The next dinners at home, new ones suggested where there are none. away(day) -> bool."""
+    def upcoming(self, today: date, away, suggest: bool = True) -> list[dict]:
+        """The next dinners at home, with suggest new ones where there are none. away(day) -> bool."""
         wanted = [d for d in (today + timedelta(days=n) for n in range(HORIZON)) if not away(d)][:AHEAD]
         with self._lock:
             days, recent = self._load()
-            missing = [d for d in wanted if d.isoformat() not in days]
+            missing = [d for d in wanted if d.isoformat() not in days] if suggest else []
             if missing:
                 known = recent + [days[k]["title"] for k in sorted(days)]
                 try:

@@ -19,6 +19,7 @@ def _list(value: str | None) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Settings:
     access_key: str = ""
+    frame_key: str = ""  # lets a TV read what it shows, and nothing else
     data_dir: Path = Path("data")
     demo: bool = False
     title: str = ""
@@ -157,6 +158,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     defaults = Settings()
     return Settings(
         access_key=env.get("DASHBOARD_ACCESS_KEY", "").strip(),
+        frame_key=env.get("FRAME_KEY", "").strip(),
         data_dir=Path(env.get("DATA_DIR") or defaults.data_dir),
         demo=_bool(env.get("DEMO_MODE")),
         title=env.get("DASHBOARD_TITLE", "").strip(),

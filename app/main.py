@@ -170,6 +170,9 @@ def create_app(
                 role = members.role(session[0])
                 if role:
                     return session[0], role, session[1]
+        if settings.frame_key and request.method == "GET" and request.url.path in tv_paths:
+            if secrets.compare_digest(request.headers.get("x-dashboard-key", "").encode(), settings.frame_key.encode()):
+                return "TV", "tv", None
         if settings.access_key:
             supplied = request.cookies.get(COOKIE) or request.headers.get("x-dashboard-key") or ""
             if secrets.compare_digest(supplied.encode(), settings.access_key.encode()):
@@ -184,6 +187,8 @@ def create_app(
             httponly=True, samesite="lax", secure=_is_https(request),
         )
 
+    # What the family's TV shows. Its key opens these for reading and counts as no key everywhere else.
+    tv_paths = {f"/api/{name}" for name in ("config", "calendar", "weather", "plan", "dinners", "trips", "lists")}
     open_paths = {"/api/health", "/api/unlock", "/auth/login", "/auth/logout", "/auth/google/callback"}
     admin_paths = ("/setup", "/auth/google/start", "/auth/google/paste", "/auth/spotify")
 
@@ -290,6 +295,8 @@ def create_app(
     @app.get("/api/config")
     def config(request: Request):
         who, role, _ = request.state.user
+        if role == "tv":
+            return {"language": settings.language, "plan": dict(plan_people) or None}
         return {
             "user": {"name": who, "role": role},
             "title": settings.title,
@@ -416,15 +423,18 @@ def create_app(
     def today_here() -> date:
         return datetime.now(STOCKHOLM).date()
 
-    @app.get("/api/dinners")
-    def upcoming_dinners():
+    def upcoming_dinners(suggest: bool = True) -> dict:
         def load():
             try:
                 away = upcoming_trips()["trips"]
             except (ApiError, requests.RequestException):
                 away = []  # better a dinner too many than none
-            return with_dinners(lambda d: d.upcoming(today_here(), lambda day: trips.away_for_dinner(away, day)))
+            return with_dinners(lambda d: d.upcoming(today_here(), lambda day: trips.away_for_dinner(away, day), suggest))
         return {"dinners": load()}
+
+    @app.get("/api/dinners")
+    def dinners_to_show(request: Request):
+        return upcoming_dinners(suggest=request.state.user[1] != "tv")  # new ones cost money: the TV shows what's planned
 
     def planned_dinners() -> dict[str, str]:
         """The coming dishes that are decided or suggested already, for a voice command."""
