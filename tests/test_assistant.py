@@ -1,5 +1,5 @@
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -26,7 +26,8 @@ class FakeClaude:
 
     def _create(self, **kwargs):
         self.requests.append(kwargs)
-        return SimpleNamespace(stop_reason=self.stop_reason, content=list(self.blocks))
+        usage = SimpleNamespace(input_tokens=4000, output_tokens=100)
+        return SimpleNamespace(stop_reason=self.stop_reason, content=list(self.blocks), usage=usage)
 
 
 def tool(name, **data):
@@ -192,14 +193,15 @@ def test_a_dropped_connection_to_claude_is_retried_once(caplog):
 
 
 def test_weather_and_questions_are_passed_to_the_ipad():
+    tomorrow = (datetime.now(STOCKHOLM).date() + timedelta(days=1)).isoformat()
     c, fake = app_with(
-        tool("show_weather", day="tomorrow"),
+        tool("show_weather", date=tomorrow),
         tool("answer_question", title="Pannkakor", answer="- 3 dl vetemjöl\n- 6 dl mjölk\n- 3 ägg",
              spoken="Pannkakor för fyra. Receptet står på skärmen."),
     )
     result = c.post("/api/assistant", json={"text": "hur blir vädret imorgon och hur gör man pannkakor"}).json()
     weather, answer = result["done"]
-    assert weather == {"type": "weather", "day": "tomorrow"}
+    assert weather == {"type": "weather", "date": tomorrow, "day": "tomorrow"}
     assert answer["title"] == "Pannkakor" and "6 dl mjölk" in answer["text"] and not result["undoable"]
     assert {"show_weather", "answer_question"} <= {t["name"] for t in fake.requests[0]["tools"]}
 
@@ -217,7 +219,7 @@ def test_saying_undo_takes_back_the_latest_command_without_asking_claude():
     asked = len(fake.requests)
     undone = c.post("/api/assistant", json={"text": "ASCA, ångra!"}).json()
     assert len(fake.requests) == asked  # no Claude call
-    assert undone["done"] == [{"type": "undo", "entry": undone["done"][0]["entry"], "what": "Kaffe i Shopping"}]
+    assert undone["done"] == [{"type": "undo", "entry": undone["done"][0]["entry"], "what": "Kaffe i Shopping", "on_page": False}]
     assert "Kaffe" not in [i["text"] for i in c.get("/api/lists").json()["lists"][0]["items"]]
     nothing = c.post("/api/assistant", json={"text": "ångra"}).json()
     assert nothing["done"] == [] and nothing["failed"] == ["Det finns inget att ångra."]

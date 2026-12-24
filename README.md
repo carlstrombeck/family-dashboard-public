@@ -7,17 +7,18 @@ An always-on kitchen dashboard for an iPad: the family's week from Google Calend
   <img alt="The dashboard on an iPad in landscape, with demo data" src="docs/screenshot.png">
 </picture>
 
-- **Calendar:** today and the two days after (or up to seven, see below) from the calendars you choose, colour-coded, with the ISO week number; one tap shows the whole week. Switch between **Agenda** (a list per day) and **Week** (seven columns on a time grid that zooms to the hours the week's events cover). **‹ ›** (or a sideways swipe) browse earlier and later weeks; the dashboard returns to today after two minutes untouched. Tap **+** to add an event; the toast has an **Undo**.
+- **Calendar:** today and the two days after (or up to seven, see below) from the calendars you choose, colour-coded, with each day's weather; one tap shows the whole week. Switch between **Agenda** (a list per day) and **Week** (seven columns on a time grid that zooms to the hours the week's events cover). **‹ ›** (or a sideways swipe) browse earlier and later weeks; the dashboard returns to today after two minutes untouched. Tap **+** to add an event; the toast has an **Undo**.
 - **Upcoming trips:** flights Gmail adds to the connected account's calendar ("Flight to Faro (SK 2847)"), plus flights, SJ trains and all-day events of two days or more in `TRIPS_CALENDAR` (default `DEFAULT_CALENDAR`). Leaving home starts a trip and coming home ends it. Home is `TRIPS_HOME`, by default `WEATHER_PLACE`.
 - **Who does what:** who drops off and picks up at preschool, and who works from home, at the office or is off, for the two people in `SPLIT_PEOPLE`. The tile shows today, and tomorrow from 17:00; "Plan ahead" opens two weeks. Last week's choice shows as a dashed hint. Weekends and Swedish holidays are days off.
 - **Your own arrangement:** the tiles spread over the columns by themselves so that as much as possible is in view, and fold to one row with the essentials when it gets tight. Tap a tile's name to fold or open it. Hold it and drag to move it (a mouse can drag straight away). **Arrange** in the header also changes heights, column widths, the number of columns and of days in the agenda, hides tiles, and puts everything back. The family's screens share the arrangement, one for each kind: landscape, upright tablet and phone.
+- **Timers:** tap the clock or the stopwatch, say it, or tap a time in a recipe ("koka i 20 minuter"). Several run side by side in a tile of their own; tap one to fill the screen with a shrinking disk, for someone who can't tell the time yet. It rings on the screen that started it until somebody taps or says "stopp".
 - **At night** (23:00 to 06:00) a screen nobody touches dims to a dark clock. A tap, or a voice command, brings everything back.
 - **Dinner:** a row with tonight's dish that opens to the next three dinners at home (days covered by a trip are skipped), suggested by Claude when `ANTHROPIC_API_KEY` is set. Swap a dish, or put its ingredients on the shopping list. `DINNER_NOTES` says who eats and what to avoid; it, the dates and recent dishes are sent to the Anthropic API.
 - **Voice commands overlap:** say the next "ASCA, …" while the last one is still being carried out. They run in order and are answered together.
 - **Spotify:** what the connected account is playing and on which speaker, with play/pause and skip (Premium). Make an app at developer.spotify.com with the redirect URI `https://<dashboard>/auth/spotify/callback`, set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, then connect the account on /setup.
 - **Ambience:** snow, rain, a sunny glow or stars to match the weather outside, and the days of the year: lights in Advent, snow and lights at Christmas, Lucia candlelight, New Year's Eve fireworks, Easter, Midsummer, Halloween, and confetti on the countdown's day. Preview one with `?ambience=snow` (or `rain`, `storm`, `sun`, `stars`, `fog`, `christmas`, `advent`, `lucia`, `newyear`, `halloween`, `midsummer`, `easter`, `celebrate`); `?ambience=off` turns it off. Reduced motion keeps only what stands still.
-- **Lists:** Google Keep notes shared with your family. Tick items off, add new ones, or drag them into a new order. Changes reach Keep on your phones within seconds.
-- **Voice:** tap the mic, or switch on hands-free and start with the wake word. It adds list items, calendar events and shared expenses, shows the weather, answers questions ("hur gör man pannkakor?") in a card, and reads its answer aloud. "Ångra" undoes the last command, and a log shows the last 50.
+- **Lists:** Google Keep notes shared with your family. Tick items off, add new ones, or drag them into a new order. What's been on the list before comes up while you type, and an item that's there already isn't added twice. Changes reach Keep on your phones within seconds.
+- **Voice:** tap the mic, or switch on hands-free and start with the wake word. It adds and ticks off list items, adds and finds calendar events, says who picks up and what's for dinner, starts timers, logs shared expenses, shows the weather, hides and shows tiles, answers questions ("hur gör man pannkakor?") in a card, and reads its answer aloud. "Ångra" undoes the last command, and a log shows the last 50.
 - **Weather** in the header, and **points & balances**: EuroBonus points from SAS's emails, and who owes whom in Split, a companion cost-sharing app (optional).
 - Follows the iPad's light/dark setting and language (English or Swedish), keeps the screen awake, and signs family members in with Google.
 
@@ -33,7 +34,7 @@ The code was written with [Claude Code](https://claude.com/claude-code).
 | [Supabase](https://supabase.com) | Postgres for the little state there is: the Google refresh token, who may sign in, hidden Keep notes, the voice log | Free |
 | Google Cloud: OAuth | "Sign in with Google" for family members, plus access to Calendar (read and add events) and Gmail (read, for EuroBonus only) | Free |
 | Google Keep | The shared lists, through the unofficial [gkeepapi](https://github.com/kiwiz/gkeepapi) client and a master token | Free |
-| [Anthropic Claude API](https://platform.claude.com) | Voice commands: turns a spoken sentence into actions with Claude Haiku 4.5 | Pay per use, about $0.002 a command |
+| [Anthropic Claude API](https://platform.claude.com) | Voice commands: turns a spoken sentence into actions with Claude Haiku 4.5 | Pay per use, about $0.005 a command |
 | Safari (iPad) | Speech recognition and reading answers aloud, built into the browser | Free |
 | [Open-Meteo](https://open-meteo.com) | The weather forecast; no key needed | Free |
 | A domain registrar, e.g. Namecheap | Optional own address like `family.example.com`: one DNS record pointing at Vercel | A domain |
@@ -183,7 +184,7 @@ Get the token:
 4. Optional: **Settings → Accessibility → Guided Access.** Triple-click the top (or home) button while the dashboard is open to lock the iPad to it.
 5. It stays plugged in, so turn on **Settings → Battery → Charging → 80% Limit** if your iPad has it.
 
-Tap **↻** (top right) to reload everything, including a new version after you deploy. Tapping the clock refreshes the data without reloading.
+The dashboard keeps itself up to date and picks up new versions by itself. **↻** (top right) reloads everything at once.
 
 ## Configuration
 
@@ -228,31 +229,40 @@ What it understands (Swedish first, English works too):
 | Say | It does |
 | --- | --- |
 | "ASCA, lägg till mjölk och kaffe i inköpslistan" | Adds both to the Keep list whose name fits best |
+| "ASCA, vi har köpt mjölk" / "bocka av äggen" | Ticks them off |
+| "ASCA, vad står på inköpslistan?" | Shows the list in a card and reads it aloud |
 | "ASCA, lägg till konferens 3–4 november i kalendern" | Adds an all-day event (or a timed one: "på fredag klockan 18") |
+| "ASCA, vad gör vi i helgen?" / "vem hämtar imorgon?" | Shows and reads out the events, who drops off and picks up, and dinner |
+| "ASCA, när är tandläkaren?" | Finds it in the calendars, up to a year ahead |
+| "ASCA, Alex lämnar och Sam hämtar imorgon" | Fills in who does what |
+| "ASCA, vad blir det till middag?" / "byt middagen" / "på fredag äter vi tacos" | Shows, swaps or sets a dinner |
+| "ASCA, timer 10 minuter för pastan" / "två minuter till" / "hur lång tid är det kvar?" | Timers; while one rings, "stopp" is enough |
+| "ASCA, göm middagen" / "minimera att göra" / "visa hela veckan" | Arranges the tiles |
 | "ASCA, Alex betalade elräkningen 1 200" | Logs an expense in Split (only with `SPLIT_PEOPLE`) |
-| "ASCA, hur är vädret imorgon?" | Shows the forecast in a card and reads it aloud |
+| "ASCA, blir det regn på lördag?" | Shows the forecast for a day, up to a week ahead, and reads it aloud |
 | "ASCA, recept på kyckling och ris i ugn" | A short answer in a card, a summary read aloud |
-| "ASCA, ångra" | Undoes the last command that added something |
+| "ASCA, ångra" | Undoes the last command that changed something |
 
 It answers aloud in Swedish ("Visst! Mjölk och kaffe är tillagda i Inköp."), and the toast has an **Undo**. The clock button next to the mic shows the last 50 commands, each with **Undo**; the log is kept in the store (`voice_log`), so every device shares it. Answers come from Claude's own knowledge; it doesn't search the web.
 
-How it works: Safari's speech recognition (`sv-SE`) turns speech into text on the iPad. `POST /api/assistant` sends that sentence, today's date and the names of the shown lists and writable calendars to Claude (`claude-haiku-4-5`, the cheapest model), which answers with tool calls. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra" and similar phrases are handled without Claude. Nothing else is sent to Anthropic.
+How it works: Safari's speech recognition (`sv-SE`) turns speech into text on the iPad. `POST /api/assistant` sends that sentence, today's date and time, and the names of the shown lists, the writable calendars and the two people in `SPLIT_PEOPLE` to Claude (`claude-haiku-4-5`), which answers with tool calls. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra" and similar phrases are handled without Claude. What's on the lists, in the calendars and in Split isn't sent to Anthropic: what you ask about is looked up on the server and goes straight to the screen, and it isn't kept in the log. Timers run on the screen itself.
 
 Speech recognition runs in Safari. It needs Dictation switched on in iPadOS settings, and it can be unreliable in a Home Screen web app; if the mic stays on "Listening…", the reason is sent to the server log.
 
 ### Evals
 
-The voice assistant has its own evals: about 30 spoken commands with known right answers, run against the real Claude API. Each case checks what matters with hard rules: the right list or calendar, exact dates and times (including the switch from summer time), the amount in öre, a clarifying question when the payer is missing. Free text such as item wording, titles and answers is checked with keywords and limits, never word for word.
+The voice assistant has its own evals: about 60 spoken commands with known right answers, run against the real Claude API. Each case checks what matters with hard rules: the right list or calendar, exact dates and times (including the switch from summer time), the amount in öre, a clarifying question when the payer is missing. Free text such as item wording, titles and answers is checked with keywords and limits, never word for word.
 
 ```sh
 ANTHROPIC_API_KEY=... python -m evals.run                # every case, 3 runs each
 python -m evals.run --only event --repeats 5              # one tag or case id
+python -m evals.run --model claude-haiku-5-5 --effort low # how another model would do
 ```
 
-Each case runs three times because the model isn't deterministic; a case that passes some runs and fails others is reported as **FLAKY**. The run prints the failures, a pass rate per tag and the overall rate, and saves everything to `evals/results/latest.json`. It costs about $0.20.
+Each case runs several times because the model isn't deterministic; a case that passes some runs and fails others is reported as **FLAKY**. The run prints the failures, a pass rate per tag, the overall rate, and what a command takes and costs, and saves everything to `evals/results/latest.json`. Three runs of each cost roughly $0.70.
 
 - **Your own commands:** open `/api/voice/log` while signed in, save it as `voice_log.json`, then `python -m evals.from_log voice_log.json`. That drafts `evals/private_cases.json` from what the assistant actually did. Correct the ones it got wrong and remove `"review": true`; the file is gitignored, so the family's commands stay on your machine.
-- **GitHub Actions:** `.github/workflows/evals.yml` runs the evals when `app/assistant.py` or `evals/` changes and every Monday, and fails below a 90% pass rate. Add an Anthropic key as the repository secret `DASHBOARD_EVALS`, ideally a separate key just for evals; without it only the unit tests run.
+- **GitHub Actions:** `.github/workflows/evals.yml` runs the evals when `app/assistant.py` or `evals/` changes (each case twice) and every Monday (once), and fails below a 90% pass rate. Add an Anthropic key as the repository secret `DASHBOARD_EVALS`, ideally a separate key just for evals; without it only the unit tests run.
 
 ## Split (optional)
 
@@ -285,15 +295,21 @@ app/
   google_auth.py  OAuth consent + stored refresh token
   gcal.py         Google Calendar
   gkeep.py        Google Keep via gkeepapi
+  words.py        which list item or event a Swedish word means ("äggen" is "Ägg")
   weather.py      weather from Open-Meteo
   accounts.py     EuroBonus (from Gmail)
+  trips.py        upcoming trips, from the calendars
+  spotify.py      what's playing, pause and skip
+  dayplan.py      who drops off, picks up and works where
+  dinners.py      dinner suggestions, via Claude
   assistant.py    voice commands: a sentence becomes checked actions, via Claude
   voicelog.py     the log of voice commands, and undo
   layout.py       how the tiles are arranged on each kind of screen
   cache.py        a small in-memory cache
   demo.py         sample data for DEMO_MODE
 evals/            assistant evals: cases.json, run.py, score.py, from_log.py
-public/           the dashboard page (plain HTML/CSS/JS, no build step); layout.js places the tiles
+public/           the dashboard page (plain HTML/CSS/JS, no build step): app.js, layout.js (the tiles), timers.js,
+                  night.js (the dark clock) and ambience.js (weather and holidays)
 supabase/         migration for the storage table
 scripts/          keep_master_token.py
 tests/

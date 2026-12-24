@@ -18,7 +18,7 @@
 </head>
 <body>
   <header class="topbar" id="topbar">
-    <button class="clock" id="clock" type="button" aria-label="Refresh">
+    <button class="clock" id="clock" type="button" data-i18n-label="timer">
       <span class="time" id="time">--:--</span>
     </button>
     <div class="today-label">
@@ -45,20 +45,21 @@
     </div>
     <div class="weather" id="weather" hidden></div>
     <div class="topbar-right">
-      <div class="family-title" id="family-title"></div>
-      <div class="status" id="status"><span class="dot"></span><span class="status-text"></span></div>
-      <div class="top-actions">
-      <button type="button" class="refresh" id="refresh" data-i18n-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z"/></svg></button>
-      <div class="voice" id="voice" hidden>
-        <button type="button" class="hands-free" id="hands-free" aria-pressed="false">ASCA</button>
-        <button type="button" class="log" id="voice-log" data-i18n-label="voiceLog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3Zm-1 5v5l4.25 2.52.77-1.28-3.52-2.09V8H12Z"/></svg></button>
-        <button type="button" class="mic" id="mic" data-i18n-label="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-2.07A7 7 0 0 0 19 12h-2Z"/></svg></button>
-      </div>
+      <div class="top-row">
+        <div class="family-title" id="family-title"></div>
+        <div class="status" id="status"><span class="dot"></span><span class="status-text"></span></div>
+        <div class="voice" id="voice" hidden>
+          <button type="button" class="hands-free" id="hands-free" aria-pressed="false">ASCA</button>
+          <button type="button" class="log" id="voice-log" data-i18n-label="voiceLog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3Zm-1 5v5l4.25 2.52.77-1.28-3.52-2.09V8H12Z"/></svg></button>
+          <button type="button" class="mic" id="mic" data-i18n-label="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-2.07A7 7 0 0 0 19 12h-2Z"/></svg></button>
+        </div>
       </div>
       <div class="header-links">
-        <button type="button" class="setup-link" id="arrange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg> <span data-i18n="arrange">Arrange</span></button>
+        <button type="button" class="round" id="refresh" data-i18n-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z"/></svg></button>
+        <button type="button" class="round" id="timer" data-i18n-label="timer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 1h6v2H9zM19.03 7.39l1.42-1.42a11 11 0 0 0-1.41-1.41l-1.42 1.42A9 9 0 1 0 19.03 7.39ZM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14ZM11 8h2v6h-2z"/></svg></button>
+        <button type="button" class="setup-link" id="arrange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg><span data-i18n="arrange">Arrange</span></button>
         <a class="setup-link" id="apps-link" hidden><span aria-hidden="true">▦</span> ASCA</a>
-        <a class="setup-link" id="setup-link" href="/setup" hidden data-i18n-label="setup"><span aria-hidden="true">⚙&#xFE0E;</span> <span data-i18n="setup">Setup</span></a>
+        <a class="round" id="setup-link" href="/setup" hidden data-i18n-label="setup"><svg viewBox="1 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.3-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg></a>
       </div>
     </div>
   </header>
@@ -83,6 +84,13 @@
           <button class="add-event" id="add-event" type="button" hidden data-i18n-label="addEvent">+</button>
         </header>
         <div class="panel-body" id="agenda"></div>
+      </section>
+      <section class="panel timers" id="timers-panel" hidden>
+        <header class="panel-head">
+          <h2><button type="button" class="tile-name"><span data-i18n="timer">Timer</span></button></h2>
+          <span class="tile-summary"></span>
+        </header>
+        <div class="panel-body"></div>
       </section>
       <section class="panel plan" id="plan-panel" hidden>
         <header class="panel-head">
@@ -166,7 +174,7 @@
     <div class="event-card voice-card">
       <h2 id="vs-title"></h2>
       <div class="voice-body" id="vs-body"></div>
-      <div class="sheet-actions"><button type="button" id="vs-close" data-i18n="close">Stäng</button></div>
+      <div class="sheet-actions"><span class="sheet-timers" id="vs-timers" data-timers></span><button type="button" id="vs-close" data-i18n="close">Stäng</button></div>
     </div>
   </div>
   <div class="voice-stack">

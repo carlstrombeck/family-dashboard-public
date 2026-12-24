@@ -28,7 +28,7 @@ def _check_action(expected: dict, actual: dict) -> list[str]:
         elif key == "item_count":
             if len(actual.get("items", [])) != want:
                 problems.append(f"item_count: want {want}, got {actual.get('items')}")
-        elif key in ("title_keywords", "location_keywords"):
+        elif key.endswith("_keywords"):  # title, location, search, label or dish
             field = key.split("_")[0]
             missing = [k for k in want if _fold(k) not in _fold(actual.get(field))]
             if missing:
@@ -64,7 +64,14 @@ def _check_action(expected: dict, actual: dict) -> list[str]:
 
 
 def score(expect: dict, plan: Plan) -> tuple[bool, list[str]]:
-    """(passed, reasons). Every expected action must be matched by exactly one actual action."""
+    """(passed, reasons). Every expected action must be matched by exactly one actual action.
+
+    {"any_of": [...]} is for a command with more than one good answer: one of them will do.
+    """
+    if "any_of" in expect:
+        tried = [score(alternative, plan) for alternative in expect["any_of"]]
+        passed = any(ok for ok, _ in tried)
+        return passed, [] if passed else [" / ".join(reasons[0] for _, reasons in tried)]
     if expect.get("reply"):
         if plan.actions:
             return False, [f"reply: expected a clarifying reply, got actions {[a['type'] for a in plan.actions]}"]

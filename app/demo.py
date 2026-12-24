@@ -6,6 +6,8 @@ import threading
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
+from .words import meant, same_thing
+
 CALENDARS = [
     {"id": "family", "name": "Family", "color": "#f28b82", "writable": True},
     {"id": "kids", "name": "Kids", "color": "#81c995", "writable": True},
@@ -138,20 +140,37 @@ def move_item(list_id: str, item_id: str, after_id: str | None) -> dict:
         return dict(lst, items=[dict(i) for i in items])
 
 
-def add_item(list_id: str, text: str) -> dict:
-    return add_items(list_id, [text])[0]
-
-
-def add_items(list_id: str, texts: list[str]) -> tuple[dict, list[str]]:
+def add_items(list_id: str, texts: list[str]) -> tuple[dict, list[dict]]:
+    """The same rules as in gkeep.py."""
     with _lock:
         lst = _get(list_id)
-        ids = []
+        added = []
         for text in texts:
-            unchecked = [i for i in lst["items"] if not i["checked"]]
-            new = {"id": uuid.uuid4().hex, "text": text, "checked": False, "indented": False}
-            lst["items"].insert(len(unchecked), new)
-            ids.append(new["id"])
-        return dict(lst, items=[dict(i) for i in lst["items"]]), ids
+            same = [i for i in lst["items"] if same_thing(i["text"], text)]
+            item = next((i for i in same if not i["checked"]), same[0] if same else None)
+            was = None if item is None else "ticked" if item["checked"] else "open"
+            if was != "open":
+                if item:
+                    lst["items"].remove(item)
+                item = {"id": uuid.uuid4().hex, "text": text, "indented": False, **(item or {}), "checked": False}
+                lst["items"].insert(len([i for i in lst["items"] if not i["checked"]]), item)
+            added.append({"id": item["id"], "text": item["text"], "was": was})
+        return dict(lst, items=[dict(i) for i in lst["items"]]), added
+
+
+def tick_off(list_id: str, names: list[str]) -> tuple[dict, list[dict], list[str]]:
+    with _lock:
+        lst = _get(list_id)
+        ticked, missing = [], []
+        for name in names:
+            left = [i for i in lst["items"] if not i["checked"]]
+            index = meant(name, [i["text"] for i in left])
+            if index is None:
+                missing.append(name)
+            else:
+                left[index]["checked"] = True
+                ticked.append({"id": left[index]["id"], "text": left[index]["text"]})
+        return dict(lst, items=[dict(i) for i in lst["items"]]), ticked, missing
 
 
 def delete_item(list_id: str, item_id: str) -> dict:
@@ -164,10 +183,13 @@ def delete_item(list_id: str, item_id: str) -> dict:
         return dict(lst, items=[dict(i) for i in lst["items"]])
 
 
-def delete_items(list_id: str, item_ids: list[str]) -> dict:
+def take_back(list_id: str, delete: list[str] = (), tick: list[str] = (), untick: list[str] = ()) -> dict:
     with _lock:
         lst = _get(list_id)
-        lst["items"] = [i for i in lst["items"] if i["id"] not in item_ids]
+        lst["items"] = [i for i in lst["items"] if i["id"] not in delete]
+        for item in lst["items"]:
+            if item["id"] in (*tick, *untick):
+                item["checked"] = item["id"] in tick
         return dict(lst, items=[dict(i) for i in lst["items"]])
 
 
@@ -187,25 +209,24 @@ def delete_split_expense(entry_id: int) -> bool:
         return _expenses.pop(entry_id, None) is not None
 
 
+# Weather code, highest and lowest temperature, chance of rain in the middle of the day and wind, from today on.
+WEEK = [(2, 15.2, 7.9, 10, 4.1), (61, 12.6, 6.3, 70, 11.3), (3, 9.4, 4.8, 20, 5.2), (71, 1.2, -3.6, 60, 6.0),
+        (0, -1.4, -8.2, 0, 2.1), (80, 4.9, 0.6, 50, 7.4), (1, 7.7, 2.2, 5, 3.0), (45, 6.1, 1.9, 10, 1.2)]
+
+
 def weather() -> dict:
     now = datetime.now()
-    today = now.date()
-    hours = []
-    for day in (today, today + timedelta(days=1)):
+    days, hours = [], []
+    for n, (code, highest, lowest, rain_chance, wind) in enumerate(WEEK):
+        day = (now + timedelta(days=n)).date().isoformat()
+        days.append({"date": day, "code": code, "max": highest, "min": lowest, "rainChance": rain_chance,
+                     "rain": rain_chance / 20, "wind": wind})
         for hour in range(24):
-            code = 61 if day != today and 11 <= hour <= 15 else (2 if hour < 12 else 1)
-            hours.append({"time": f"{day.isoformat()}T{hour:02d}:00", "temp": round(8 + 7 * (1 - abs(hour - 14) / 14), 1),
-                          "code": code, "rainChance": 70 if code == 61 else 10, "isDay": 7 <= hour <= 19})
-    return {
-        "place": "Stockholm",
-        "now": {"temp": 13.4, "code": 2, "isDay": 7 <= now.hour <= 19},
-        "days": [
-            {"date": today.isoformat(), "code": 2, "max": 15.2, "min": 7.9, "rainChance": 10, "rain": 0.0, "wind": 4.1},
-            {"date": (today + timedelta(days=1)).isoformat(), "code": 61, "max": 12.6, "min": 6.3, "rainChance": 70,
-             "rain": 4.2, "wind": 11.3},
-        ],
-        "hours": hours,
-    }
+            midday = 11 <= hour <= 15
+            hours.append({"time": f"{day}T{hour:02d}:00", "code": code if midday or rain_chance < 30 else 3,
+                          "temp": round(highest - (highest - lowest) * abs(hour - 14) / 14, 1),
+                          "rainChance": rain_chance if midday else 10, "isDay": 7 <= hour <= 19})
+    return {"place": "Stockholm", "now": {"temp": 13.4, "code": 2, "isDay": 7 <= now.hour <= 19}, "days": days, "hours": hours}
 
 
 _waiting = [
