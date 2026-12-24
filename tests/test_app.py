@@ -526,3 +526,13 @@ def test_typed_in_eurobonus_balance_is_used_when_newer(tmp_path, monkeypatch):
     assert shown and shown[0]["value"] == 147250 and shown[0]["updated"] == "2026-11-07"
     c.post("/setup/eurobonus", data={"points": ""})
     assert "Nothing typed in" in c.get("/setup").text
+
+
+def test_countdown_comes_from_settings_only(tmp_path):
+    from app.config import Settings as S, load_settings
+    assert load_settings({}).countdown_to == ""
+    c = TestClient(main.create_app(S(data_dir=tmp_path, demo=True)))
+    assert c.get("/api/config").json()["countdown"] is None
+    c = TestClient(main.create_app(S(data_dir=tmp_path, demo=True, countdown_to="2027-05-05T00:00:00+02:00",
+                                     countdown_label="Something nice")))
+    assert c.get("/api/config").json()["countdown"] == {"to": "2027-05-05T00:00:00+02:00", "label": "Something nice"}

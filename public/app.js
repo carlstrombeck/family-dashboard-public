@@ -23,6 +23,7 @@ const STRINGS = {
     notChecklist: (t) => `“${t}” is a note, not a checklist.`,
     keepMissing: "Google Keep isn't set up yet.", lists: "Lists",
     noSharedNotes: "No Keep notes are shared with the family yet.",
+    cdUnits: ["days", "hours", "min", "sec"], cdDone: "Today!",
     accounts: "Points & balances", finances: "Family finances", points: "points", updatedOn: (d) => `updated ${d}`,
     owes: (debtor, creditor) => `${debtor} owes ${creditor}`, settled: "All square",
     toReview: (n, who) => `${n} to approve in Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
@@ -53,6 +54,7 @@ const STRINGS = {
     notChecklist: (t) => `”${t}” är en anteckning, inte en checklista.`,
     keepMissing: "Google Keep är inte inställt än.", lists: "Listor",
     noSharedNotes: "Inga Keep-anteckningar är delade med familjen än.",
+    cdUnits: ["dagar", "tim", "min", "sek"], cdDone: "Idag!",
     accounts: "Poäng & saldon", finances: "Familjens ekonomi", points: "poäng", updatedOn: (d) => `uppdaterad ${d}`,
     owes: (debtor, creditor) => `${debtor} är skyldig ${creditor}`, settled: "Kvitt",
     toReview: (n, who) => `${n} att godkänna i Split${who.length ? ` · ${who.join(" & ")}` : ""}`,
@@ -229,8 +231,36 @@ function problem(error, fallbackTitle) {
 
 // ---------- header ----------
 
+// A countdown (COUNTDOWN_TO / COUNTDOWN_LABEL) in the right-hand column, ticking every second.
+const COUNTDOWN_LINGER_MS = 14 * 86_400_000; // after the day, "Today!" stays two weeks, then it goes
+
+function renderCountdown(now) {
+  const cd = state.config.countdown;
+  const panel = $("countdown-panel");
+  const target = cd && new Date(cd.to);
+  const left = target ? target - now : NaN;
+  const show = Number.isFinite(left) && left > -COUNTDOWN_LINGER_MS;
+  if (panel.hidden === show) {
+    panel.hidden = !show;
+    fitSide();
+  }
+  if (!show) return;
+  $("cd-label").textContent = cd.label;
+  if (left <= 0) {
+    if ($("cd-time").dataset.done !== "1") $("cd-time").replaceChildren(h("span", { class: "cd-done" }, `🎉 ${t.cdDone}`));
+    $("cd-time").dataset.done = "1";
+    return;
+  }
+  const s = Math.floor(left / 1000);
+  const parts = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60];
+  $("cd-time").dataset.done = "";
+  $("cd-time").replaceChildren(...parts.map((n, i) => h("span", { class: "cd-part" },
+    h("span", { class: "cd-num" }, i ? pad(n) : String(n)), h("span", { class: "cd-unit" }, t.cdUnits[i]))));
+}
+
 function tickClock() {
   const now = new Date();
+  if (state.config.countdown) renderCountdown(now);
   $("time").textContent = fmt.time.format(now);
   $("weekday").textContent = cap(fmt.weekday.format(now));
   $("fulldate").textContent = `${fmt.date.format(now)} · ${t.week} ${isoWeek(now)}`;
@@ -998,7 +1028,7 @@ function listPanel(key) {
 
 // The right-hand column holds the balances (and the finances link) and the second half of the lists.
 function fitSide() {
-  const empty = $("accounts-panel").hidden && !$("more-lists").childElementCount;
+  const empty = $("accounts-panel").hidden && $("countdown-panel").hidden && !$("more-lists").childElementCount;
   $("side").hidden = empty;
   document.body.classList.toggle("no-side", empty);
 }

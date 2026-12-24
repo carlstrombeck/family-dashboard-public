@@ -277,6 +277,7 @@ def create_app(
             "split": dict(settings.split_people) or None,
             "financesUrl": settings.finances_url,
             "appsUrl": settings.apps_url if not settings.apps_for or who.lower() in settings.apps_for else None,
+            "countdown": {"to": settings.countdown_to, "label": settings.countdown_label} if settings.countdown_to else None,
             "defaultCalendar": settings.default_calendar or None,
         }
 
