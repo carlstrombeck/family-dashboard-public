@@ -389,7 +389,7 @@ export function arrangeSoon() {
 
 let later, faded;
 // asked: somebody did something, so it happens now; otherwise it waits until nobody's touching the screen.
-export function arrange({ animate = false, asked = false } = {}) {
+export function arrange({ animate = false, asked = false, again = false } = {}) {
   if (!board || held || typing()) return;
   const kind = screenKind();
   const count = columnCount(kind);
@@ -440,9 +440,13 @@ export function arrange({ animate = false, asked = false } = {}) {
     put(columns);
     for (const tile of tiles.values()) dress(tile, kind, height, full.get(tile.id));
     shape(kind, columns);
+    places = columns;
+    // A tile that went to a narrower column can be taller there than where it was measured: then once more.
+    if (!keep && !again && shown.some((tile) => !isFolded(tile) && fullHeight(tile) > full.get(tile.id) + 4)) {
+      arrange({ asked: true, again: true });
+    }
   };
   if (animate) glide(draw); else draw();
-  places = columns;
   if (settled) remember(PLACES, { kind, places, tight: [...tight] });
   if (arranging) drawControls(kind);
   fadeAll();

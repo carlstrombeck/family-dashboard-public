@@ -64,7 +64,7 @@ const STRINGS = {
     answered: "Answered", weatherShown: "Weather", looked: (what) => `Showed ${what}`, micBlocked: "The microphone is blocked. Allow it in Safari's settings for this site.",
     heardNothing: "Didn't catch that.", voiceFailed: "Speech recognition failed",
     prevWeek: "Previous week", nextWeek: "Next week",
-    planWeek: "Plan ahead", planTitle: "Who does what", dropOff: "Drop-off", pickUp: "Pick-up", nobody: "None",
+    planWeek: "Plan", planTitle: "Who does what", dropOff: "Drop-off", pickUp: "Pick-up", nobody: "None",
     work: { home: "Home", office: "Office", off: "Off" }, freeDay: "Day off", firstUp: "First up",
     dinner: "Dinner", tonight: "Tonight", swap: "Swap", shop: "Shop for it", shopped: "On the list", recipe: "Recipe",
     minutes: (n) => `${n} min`, ingredients: "Ingredients", nothingToBuy: "Everything is already on the list",
@@ -480,7 +480,7 @@ function eventRow(event, dayStart, dayEnd, now, color) {
   return h("li", { class: classes.join(" "), style: { "--c": color } },
     h("span", { class: "when" }, when, detail && h("small", {}, detail)),
     h("span", { class: "what" },
-      h("span", { class: "title" }, event.title || t.noTitle),
+      h("span", { class: "title" }, event.title || t.noTitle), " ",
       !coversDay && minutes > 0 && minutes <= SOON_MIN && h("span", { class: "soon" }, t.inMinutes(minutes)),
       event.location && h("span", { class: "where" }, event.location.split(",")[0])));
 }
@@ -581,8 +581,8 @@ function agendaDay({ i, dayStart, dayEnd, events }, now, colorOf) {
   const forecast = i > 0 && forecastFor(isoDay(dayStart)); // today's is in the header
   const names = dayNames(dayStart, events);
   return h("div", { class: `day${i === 0 ? " today" : ""}${weekend ? " weekend" : ""}` },
-    h("div", { class: "day-head" }, h("span", { class: "day-name" }, name),
-      h("span", { class: "day-date" }, date, names.length > 0 && h("b", {}, ` · ${names.join(" · ")}`)),
+    h("div", { class: `day-head${names.length ? " called" : ""}` }, h("span", { class: "day-name" }, name),
+      h("span", { class: "day-date" }, date), names.length > 0 && h("span", { class: "day-called" }, names.join(" · ")),
       forecast && h("span", { class: "day-weather" }, `${weatherIcon(forecast.code)} ${degrees(forecast.max)}`)),
     events.length
       ? h("ul", { class: "events" }, events.map((e) => eventRow(e, dayStart, dayEnd, now, colorOf(e))))
@@ -742,6 +742,7 @@ function setView(view) {
     // Private browsing: the choice just isn't remembered.
   }
   renderCalendar();
+  renderPlan();
 }
 
 // ---------- adding events ----------
@@ -1159,7 +1160,8 @@ function renderPlan() {
     const isToday = shown <= new Date();
     $("plan-title").replaceChildren(isToday ? t.today : t.tomorrow, h("span", { class: "plan-date" }, shortDay(iso).toLowerCase()));
     const chosen = planFields().some(([field]) => planValue(day, field));
-    const first = firstUp(iso);
+    const listed = state.view !== "week" && (isToday || agendaDays() > 1); // the calendar says what's first
+    const first = !listed && firstUp(iso);
     const forecast = forecastFor(iso);
     const wear = day.free || (isToday && new Date().getHours() >= OUT_BY) ? [] : wearFor(iso);
     $("plan").replaceChildren(
@@ -2843,7 +2845,8 @@ function saveLayout(kind, layout) {
 
 // The tiles that are always there; the lists add theirs as they load.
 function placeTiles() {
-  setUpTiles({ board: $("board"), header: $("topbar"), words: () => t, save: saveLayout, toast, onDays: renderCalendar });
+  setUpTiles({ board: $("board"), header: $("topbar"), words: () => t, save: saveLayout, toast,
+    onDays: () => { renderCalendar(); renderPlan(); } });
   const last = (columns) => columns - 1;
   const underCalendar = (columns, medium) => (medium ? 1 : 0);
   addTile("calendar", $("calendar-panel"), {

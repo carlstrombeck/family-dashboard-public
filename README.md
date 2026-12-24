@@ -9,7 +9,7 @@ An always-on kitchen dashboard for an iPad: the family's week from Google Calend
 
 - **Calendar:** today and the two days after (or up to seven, see below) from the calendars you choose, colour-coded, with each day's weather; one tap shows the whole week. Switch between **Agenda** (a list per day) and **Week** (seven columns on a time grid that zooms to the hours the week's events cover). **‹ ›** (or a sideways swipe) browse earlier and later weeks; the dashboard returns to today after two minutes untouched. Tap **+** to add an event; the toast has an **Undo**. What starts soon says "in 25 min", and in Swedish the days have their names (Lucia, Midsommarafton).
 - **Upcoming trips:** flights Gmail adds to the connected account's calendar ("Flight to Faro (SK 2847)"), plus flights, SJ trains and all-day events of two days or more in `TRIPS_CALENDAR` (default `DEFAULT_CALENDAR`). Leaving home starts a trip and coming home ends it. Home is `TRIPS_HOME`, by default `WEATHER_PLACE`.
-- **Who does what:** who drops off and picks up at preschool, and who works from home, at the office or is off, for the two people in `SPLIT_PEOPLE`. The tile shows today, and tomorrow from 17:00; "Plan ahead" opens two weeks. Last week's choice shows as a dashed hint. Weekends and Swedish holidays are days off. Below it, what a child needs to wear outdoors that day.
+- **Who does what:** who drops off and picks up at preschool, and who works from home, at the office or is off, for the two people in `SPLIT_PEOPLE`. The tile shows today, and tomorrow from 17:00; "Plan" opens two weeks. Last week's choice shows as a dashed hint. Weekends and Swedish holidays are days off. Below it, what a child needs to wear outdoors that day.
 - **Our day:** the day in pictures for a child who can't read yet: the weather, what to wear, who drops off and picks up, what's on, dinner, and the nights left to the next trip, read aloud one picture at a time. Say "god morgon" (today) or "god natt" (tomorrow; after nine in the evening the screen then goes dark), or tap the teddy bear. `CHILD_NAME` is who it greets.
 - **Your own arrangement:** the tiles spread over the columns by themselves so that as much as possible is in view, and fold to one row with the essentials when it gets tight. Tap a tile's name to fold or open it. Hold it and drag to move it (a mouse can drag straight away). **Arrange** in the header also changes heights, column widths, the number of columns and of days in the agenda, hides tiles, and puts everything back. The family's screens share the arrangement, one for each kind: landscape, upright tablet and phone.
 - **Timers:** tap the clock or the stopwatch, say it, or tap a time in a recipe ("koka i 20 minuter"). Several run side by side in a tile of their own; tap one to fill the screen with a shrinking disk, for someone who can't tell the time yet. It rings on the screen that started it until somebody taps or says "stopp". "Påminn oss klockan 8 om matsäcken" does the same at a time of day.
@@ -51,7 +51,7 @@ You need a Google account (the one with the family's calendars), and optionally 
 3. **Google:** create an OAuth client for sign-in, Calendar and Gmail ([step 1](#1-google-calendar-and-gmail)).
 4. **Keep lists:** get a Keep master token ([step 2](#2-google-keep)).
 5. **Voice (optional):** add an Anthropic API key ([Voice commands](#voice-commands)).
-6. **The iPad:** add it to the Home Screen and keep it awake ([step 3](#3-the-ipad)).
+6. **The screen:** an iPad with the dashboard on its Home Screen, or a PC with Chrome ([step 3](#3-the-screen)).
 
 Every setting is listed under [Configuration](#configuration) and in [`.env.example`](.env.example).
 
@@ -177,13 +177,35 @@ Get the token:
    Enter the email and paste the cookie value. The script prints `KEEP_EMAIL` and `KEEP_MASTER_TOKEN`.
 4. Set those two variables (and `KEEP_LISTS` if you don't want the default `family`). Redeploy or restart.
 
-## 3. The iPad
+## 3. The screen
+
+### An iPad
 
 1. In Safari, open the dashboard and sign in with Google (or enter the access key on a Docker install).
 2. **Share → Add to Home Screen**, then open the dashboard from the Home Screen so it runs full screen. The Home Screen app has its own storage, so sign in once more there.
 3. **Settings → Display & Brightness:** Auto-Lock **Never**. Appearance **Automatic** gives a dark dashboard in the evening.
 4. Optional: **Settings → Accessibility → Guided Access.** Triple-click the top (or home) button while the dashboard is open to lock the iPad to it.
 5. It stays plugged in, so turn on **Settings → Battery → Charging → 80% Limit** if your iPad has it.
+
+### A PC with Chrome
+
+Any PC with a screen will do, for example a used all-in-one with a touchscreen. Chrome remembers that the site may use the microphone, so it listens again by itself after a restart, where Safari can want a tap. A USB speakerphone hears better across a room than a built-in microphone. (The start-up command below is tested in Chromium; the whole setup hasn't been tried in a real kitchen yet.)
+
+1. Use Chrome itself, not Chromium: Chromium builds usually lack the speech recognition service. Open the dashboard, sign in, tap the wake word and allow the microphone.
+2. Make the speakerphone the default microphone and speaker in Windows' sound settings.
+3. For spoken answers in Swedish, add the Swedish voice under **Settings → Time & language → Speech → Add voices**, then restart Chrome.
+4. Set the screen and the computer to never sleep.
+5. To start it full screen with the computer, put a shortcut in the startup folder (**Win + R**, `shell:startup`) with this target and your own address:
+
+   ```
+   "C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk --autoplay-policy=no-user-gesture-required --hide-crash-restore-bubble https://dashboard.example.com
+   ```
+
+   Without `--autoplay-policy`, Chrome stays silent after a restart (timers too) until somebody touches the screen. **Alt + F4** closes it.
+
+While it listens for the wake word, Chrome sends what the microphone hears to Google's speech recognition, as Safari may send it to Apple's.
+
+### Updates
 
 The dashboard keeps itself up to date and picks up new versions by itself. **↻** (top right) reloads everything at once.
 
@@ -225,7 +247,7 @@ All settings are environment variables: Vercel's project settings, or `.env` wit
 With `ANTHROPIC_API_KEY` set, the header gets a microphone and a wake-word switch labelled with `ASSISTANT_NAME` (default **ASCA**). Get the key at [platform.claude.com](https://platform.claude.com); API use is billed separately from a Claude subscription, and each command costs a fraction of a cent.
 
 - **Mic:** tap it and say the command.
-- **Wake word:** hands-free while the screen is on. Start a sentence with "ASCA", or say "ASCA", wait for the bubble, then the command. Each iPad remembers the switch.
+- **Wake word:** hands-free while the screen is on. Start a sentence with "ASCA", or say "ASCA", wait for the bubble, then the command. Each screen remembers the switch.
 
 What it understands (Swedish first, English works too):
 
@@ -253,9 +275,9 @@ What it understands (Swedish first, English works too):
 
 It answers aloud in Swedish ("Visst! Mjölk och kaffe är tillagda i Inköp."), and the toast has an **Undo**. The clock button next to the mic shows the last 50 commands, each with **Undo**; the log is kept in the store (`voice_log`), so every device shares it. Answers come from Claude's own knowledge; it doesn't search the web.
 
-How it works: Safari's speech recognition (`sv-SE`) turns speech into text on the iPad. `POST /api/assistant` sends that sentence, today's date and time, the names of the shown lists, the writable calendars and the two people in `SPLIT_PEOPLE`, and the planned dinners to Claude (`claude-haiku-4-5`), which answers with tool calls. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra", "god morgon", "vad kan du?" and similar phrases are handled without Claude. What's on the lists, in the calendars and in Split isn't sent to Anthropic: what you ask about is looked up on the server and goes straight to the screen, and it isn't kept in the log. Timers run on the screen itself.
+How it works: the browser's speech recognition (`sv-SE`) turns speech into text. `POST /api/assistant` sends that sentence, today's date and time, the names of the shown lists, the writable calendars and the two people in `SPLIT_PEOPLE`, and the planned dinners to Claude (`claude-haiku-4-5`), which answers with tool calls. The server checks them and runs them with the same code as the dashboard's buttons. "Ångra", "god morgon", "vad kan du?" and similar phrases are handled without Claude. What's on the lists, in the calendars and in Split isn't sent to Anthropic: what you ask about is looked up on the server and goes straight to the screen, and it isn't kept in the log. Timers run on the screen itself.
 
-Speech recognition runs in Safari. It needs Dictation switched on in iPadOS settings, and it can be unreliable in a Home Screen web app; if the mic stays on "Listening…", the reason is sent to the server log.
+On an iPad, speech recognition needs Dictation switched on in iPadOS settings, and it can be unreliable in a Home Screen web app; if the mic stays on "Listening…", the reason is sent to the server log.
 
 ### Evals
 
