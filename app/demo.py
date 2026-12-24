@@ -164,6 +164,13 @@ def delete_item(list_id: str, item_id: str) -> dict:
         return dict(lst, items=[dict(i) for i in lst["items"]])
 
 
+def delete_items(list_id: str, item_ids: list[str]) -> dict:
+    with _lock:
+        lst = _get(list_id)
+        lst["items"] = [i for i in lst["items"] if i["id"] not in item_ids]
+        return dict(lst, items=[dict(i) for i in lst["items"]])
+
+
 # Split expenses logged by voice in demo mode.
 _expenses: dict[int, dict] = {}
 

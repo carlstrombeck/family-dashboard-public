@@ -292,3 +292,14 @@ class KeepLists:
             item.delete()
             self._sync(force=True)
             return serialize(note)
+
+    def delete_items(self, list_id: str, item_ids: Sequence[str]) -> dict:
+        """Undo for several at once. What's already gone is fine."""
+        with self._lock:
+            note = self._shown_list(self._client(), list_id)
+            if not {i.id for i in note.items}.issuperset(item_ids):  # added by another server since our last sync?
+                note = self._shown_list(self._sync(force=True), list_id)
+            for item in [i for i in note.items if i.id in item_ids]:
+                item.delete()
+            self._sync(force=True)
+            return serialize(note)

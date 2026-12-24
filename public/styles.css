@@ -65,6 +65,7 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
 /* ---------- top bar ---------- */
 
 .topbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 24px;
@@ -112,6 +113,8 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
 }
 .status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
 .header-links { display: flex; gap: 8px; }
+button.setup-link { border: 0; display: inline-flex; align-items: center; gap: 6px; }
+button.setup-link svg { width: 14px; height: 14px; fill: currentColor; }
 #apps-link { position: relative; }
 #apps-link.has-attention::after {
   content: "";
@@ -151,8 +154,8 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 }
 .review-actions button.secondary { background: var(--line); color: var(--text); }
 .review-actions button:disabled { opacity: 0.35; }
-.attention .bang {
-  display: grid;
+.bang {
+  display: inline-grid;
   place-items: center;
   width: 20px;
   height: 20px;
@@ -165,6 +168,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 }
 @keyframes pling { 50% { transform: scale(1.35); } }
 .setup-link {
+  white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
   color: var(--muted);
@@ -300,21 +304,33 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 
 /* ---------- layout ---------- */
 
+/* The board: columns of tiles. layout.js sets how many columns, how wide, and what's in them. */
 .grid {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
   gap: var(--gap);
-  grid-template-columns: minmax(0, var(--calendar-width, 1.45fr)) minmax(0, 1fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 
-.lists, .side {
+/* The padding is room for the tiles' shadows; a column that is too full scrolls. */
+.column {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--gap);
+  min-width: 0;
   min-height: 0;
+  margin: 0 -8px -8px;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
+.column::-webkit-scrollbar { display: none; }
+.grid[data-kind="medium"] > .column:first-child { grid-column: 1 / -1; } /* upright: the calendar across the top */
 
 .panel {
   background: var(--panel);
@@ -326,10 +342,118 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   overflow: hidden;
 }
 
-/* A list is as tall as its items, up to the room there is; then it scrolls. */
-.lists .panel { flex: 0 1 auto; }
-.side .lists { flex: 0 1 auto; min-height: 0; }
-.side .accounts { flex: none; }
+/* A tile is as tall as what's in it. Those that can scroll shrink (to --least) when the column is short of room. */
+.tile { position: relative; flex: none; }
+.tile.shrinks { flex: 0 1 auto; min-height: var(--least, 120px); }
+.tile.sized { flex: none; min-height: 0; }
+.tile.fills { flex: 1 1 0; min-height: 420px; }
+.tile.put-away { display: none; }
+.tile.measuring { position: absolute; visibility: hidden; flex: none; min-height: 0; }
+
+.tile-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: -8px 0;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: left;
+}
+.tile .panel-head, .tile-name { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.tile-name::after { /* folds and opens the tile */
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid var(--faint);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.2s;
+}
+.folded .tile-name::after { transform: rotate(-45deg); }
+.tile-summary { display: none; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 16px; color: var(--muted); }
+.folded .tile-summary { display: block; }
+
+/* Folded: one row that says the essentials. */
+.tile.folded { flex: none; min-height: 0; height: auto !important; cursor: pointer; }
+.tile.folded > :not(.panel-head):not(.tile-tools) { display: none; }
+.tile.folded .panel-head { height: 54px; padding-top: 0; padding-bottom: 0; }
+.tile.folded .panel-head > :not(h2):not(.tile-summary):not(.badge):not(.fold-add) { display: none; }
+.tile.folded h2 { font-size: 17px; white-space: nowrap; }
+.tile-summary .bang { margin-right: 8px; width: 18px; height: 18px; font-size: 12px; vertical-align: text-bottom; animation: none; }
+.fold-add { display: none; }
+.folded .fold-add { display: grid; place-items: center; flex: none; width: 36px; height: 36px; margin-right: -8px; border: 0;
+  border-radius: 50%; background: var(--bg); color: var(--accent); font-size: 22px; line-height: 1; }
+
+/* More than fits: fade out at the bottom instead of cutting a row in half. */
+.panel-body.more, .column.more { -webkit-mask-image: linear-gradient(to top, transparent, #000 38px); mask-image: linear-gradient(to top, transparent, #000 38px); }
+.week-mode .panel-body.more { -webkit-mask-image: none; mask-image: none; }
+
+/* ---------- arranging the tiles ---------- */
+
+.arrange-bar {
+  position: absolute;
+  inset: 0 0 8px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 4px;
+  background: var(--bg);
+}
+.bar-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 15px; color: var(--muted); }
+.bar-text strong { font-size: 24px; letter-spacing: -0.01em; color: var(--text); }
+.tray { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tray-label { font-size: 15px; color: var(--muted); }
+.arrange-bar button { min-height: 44px; border: 0; border-radius: 999px; padding: 8px 16px; font-size: 16px; font-weight: 600;
+  background: var(--panel); color: var(--text); box-shadow: var(--shadow); white-space: nowrap; }
+.tray .add-back { background: var(--accent-soft); color: var(--accent); }
+.bar-actions { flex: none; display: flex; align-items: center; gap: 10px; }
+.bar-actions > button:last-child { background: var(--accent); color: #fff; padding: 8px 24px; }
+.stepper { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; }
+.stepper-label { margin-right: 4px; color: var(--muted); }
+.stepper b { min-width: 1.4em; text-align: center; font-variant-numeric: tabular-nums; }
+.stepper button, .arrange-bar .stepper button { width: 40px; min-height: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--panel); color: var(--text); box-shadow: var(--shadow); font-size: 20px; line-height: 1; }
+.stepper button:disabled { opacity: 0.35; }
+
+.tile-tools, .tile-size { display: none; }
+.arranging .tile { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow); }
+.arranging .tile > * { pointer-events: none; }
+.arranging .column { border-radius: 26px; background: rgba(128, 118, 108, 0.1); }
+.arranging .panel-head > :not(h2):not(.tile-summary) { visibility: hidden; }
+.arranging .tile > .tile-tools { display: flex; align-items: center; gap: 6px; position: absolute; z-index: 2; top: 7px; right: 9px;
+  pointer-events: auto; }
+.tile-tools > button { width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--bg); color: var(--text); font-size: 18px;
+  font-weight: 700; line-height: 1; }
+.arranging .folded .tile-summary { margin-right: 84px; }
+.tile-extra { margin-right: 6px; }
+.tile-extra .stepper button { background: var(--bg); box-shadow: none; }
+.arranging .tile > .tile-size { display: block; position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 26px;
+  pointer-events: auto; cursor: ns-resize; touch-action: none; background: linear-gradient(to top, var(--panel) 40%, transparent); }
+.tile-size::after { content: ""; position: absolute; left: 50%; bottom: 7px; width: 54px; height: 5px; margin-left: -27px; border-radius: 3px;
+  background: var(--faint); }
+.tile.folded > .tile-size { display: none; }
+.tile.resizing { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.tile.resizing .tile-size::after { background: var(--accent); width: 80px; margin-left: -40px; }
+.tile.snapped { box-shadow: 0 0 0 2px var(--ok), var(--shadow); }
+.tile.snapped .tile-size::after { background: var(--ok); }
+.column-line { position: absolute; z-index: 3; width: 40px; margin-left: -20px; cursor: ew-resize; touch-action: none; }
+.column-line::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 64px; margin: -32px 0 0 -2.5px; border-radius: 3px;
+  background: var(--faint); }
+.column-line.pulling::after { background: var(--accent); }
+
+.tile.lifted { position: fixed; z-index: 40; pointer-events: none; min-height: 0; transform: rotate(0.7deg) scale(1.02); cursor: grabbing;
+  box-shadow: 0 0 0 2px var(--accent), 0 18px 50px rgba(0, 0, 0, 0.3); }
+.tile-gap { flex: none; border-radius: var(--radius); border: 2px dashed var(--accent); background: var(--accent-soft); opacity: 0.6; }
+.holding, .holding * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+
 /* Spotify, in the header between the date and the weather, dressed the way Spotify dresses. */
 .spotify {
   --sp-green: #1ed760;
@@ -351,8 +475,20 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   .topbar .today-label, .topbar .weather, .topbar-right { flex: none; }
   .fulldate, .weekday { white-space: nowrap; }
 }
-/* No room in the header: under the lists instead (placeSpotify in app.js). */
-.lists .spotify { margin-left: 0; flex: none; }
+/* No room in the header: a tile among the others (placeSpotify in app.js). */
+.column .spotify { margin-left: 0; flex: none; overflow: hidden; border-radius: var(--radius); }
+.spotify .tile-name { margin: -10px -4px -10px auto; padding: 10px 8px; }
+.topbar .spotify .tile-name, .topbar .spotify > .tile-tools, .topbar .spotify > .tile-size { display: none; }
+.spotify.folded { height: 54px !important; padding: 0 8px 0 18px; }
+.tile.spotify.folded > .sp-main, .tile.spotify.folded > .sp-controls { display: flex; align-items: center; gap: 10px; }
+.spotify.folded .sp-top { margin: 0; order: 2; margin-left: auto; }
+.spotify.folded .sp-logo span, .spotify.folded .sp-device, .spotify.folded .sp-bar, .spotify.folded .sp-artist,
+.spotify.folded #sp-prev, .spotify.folded #sp-next { display: none; }
+.spotify.folded .sp-play { width: 36px; height: 36px; }
+.arranging .column .spotify > .sp-controls, .arranging .column .spotify .tile-name { visibility: hidden; }
+.arranging .spotify > .tile-tools { top: 50%; margin-top: -20px; }
+.arranging .spotify .tile-tools > button { background: #333; color: #fff; }
+.arranging .column .spotify > .tile-size { display: none; }
 .sp-art { width: 62px; height: 62px; flex: none; border-radius: 6px; overflow: hidden; background: #282828;
   display: grid; place-items: center; }
 .sp-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -376,9 +512,6 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .sp-controls .sp-play { width: 44px; height: 44px; background: var(--sp-green); color: #000; }
 .sp-controls .sp-play svg { width: 22px; height: 22px; }
 .sp-controls button:active { transform: scale(0.92); }
-/* Trips give way first when the right-hand column is short of room: they scroll inside their tile. */
-.panel.trips { flex: 0 4 auto; min-height: 120px; }
-.panel.trips .panel-body { overflow-y: auto; }
 .trip { padding: 6px 0 8px; border-top: 1px solid var(--line); }
 .trip:first-child { border-top: 0; }
 .trip-top { display: flex; align-items: baseline; gap: 10px; }
@@ -391,10 +524,10 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .tile-button { border: 0; border-radius: 999px; padding: 8px 14px; background: var(--bg); color: var(--text); font-size: 15px;
   font-weight: 600; white-space: nowrap; }
 .tile-button:disabled { opacity: 0.55; }
-.panel.plan, .lists .panel.dinner, .panel.dinner { flex: none; }
 .panel.plan .tile-button { margin-left: auto; }
-.plan-date { font-size: 15px; font-weight: 500; color: var(--muted); }
-.plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 16px; }
+.plan-date { margin-left: 4px; font-size: 15px; font-weight: 500; color: var(--muted); }
+.plan .tile-name { white-space: nowrap; }
+.plan-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
 .plan-field { min-width: 0; }
 .plan-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .seg { display: flex; background: var(--bg); border-radius: 11px; padding: 3px; gap: 3px; }
@@ -404,6 +537,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .seg button.usual { border: 1.5px dashed var(--accent); color: var(--accent); }
 /* Narrow column: the label beside its buttons, one row each. */
 .panel.plan { container-type: inline-size; }
+@container (min-width: 880px) { .plan-fields { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); } }
 @container (max-width: 420px) {
   .plan-fields { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .plan-field { display: flex; align-items: center; gap: 10px; }
@@ -411,9 +545,6 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   .plan-field .seg { flex: 1; min-width: 0; }
   .seg button { min-height: 34px; font-size: 14px; }
 }
-/* Small screens: a list keeps room for a few items, and the column scrolls if it all doesn't fit. */
-#lists, #side { overflow-y: auto; scrollbar-width: none; }
-#more-lists:not(:empty), #lists > .panel.list { min-height: 190px; }
 .plan-free { font-size: 18px; font-weight: 600; }
 .plan-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; font-size: 15px; color: var(--muted); }
 .plan-first { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -422,17 +553,21 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 .plan-day.free { opacity: 0.6; }
 .plan-day-name { font-size: 18px; font-weight: 650; margin-bottom: 8px; }
 .plan-day-name .plan-label { display: inline; font-weight: 500; }
-.dinner-when { margin-left: auto; font-size: 15px; font-weight: 600; color: var(--accent); }
-.dinner-title { display: block; width: 100%; border: 0; background: none; padding: 0; text-align: left; font-size: 23px; font-weight: 650; line-height: 1.25; }
-.dinner-minutes { font-size: 15px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.dish { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); }
+.dish:first-child { border-top: 0; }
+.dish-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; min-height: 44px; border: 0; background: none; padding: 8px 0;
+  text-align: left; font-size: 16px; line-height: 1.25; }
+.dish.next .dish-open { font-size: 18px; font-weight: 650; }
+.dish-day { flex: none; width: 82px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.dish.next .dish-day { color: var(--accent); font-weight: 650; }
+.dish-button { flex: none; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--bg); color: var(--text); font-size: 16px; line-height: 1; }
+.dish-button:disabled { opacity: 0.5; }
 .dinner-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-.dinner-later button { display: flex; gap: 12px; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; padding: 8px 0; text-align: left; font-size: 16px; }
-.dinner-day { flex: none; width: 108px; color: var(--muted); }
 .recipe { font-size: 19px; line-height: 1.45; }
 .recipe h3 { margin: 16px 0 6px; font-size: 16px; color: var(--muted); }
 .recipe ul, .recipe ol { margin: 0; padding-left: 24px; }
-.panel.countdown { flex: none; padding: 14px 20px 16px; }
-.cd-label { font-size: 16px; font-weight: 650; color: var(--accent); margin-bottom: 6px; }
+.countdown h2 { font-size: 17px; color: var(--accent); }
+.countdown .panel-head { padding: 13px 20px 6px; }
 .cd-time { display: flex; gap: 14px; align-items: baseline; }
 .cd-part { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .cd-num { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
@@ -497,6 +632,33 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   height: 10px;
   border-radius: 50%;
   background: var(--c);
+}
+
+/* Narrow: the calendars' colours go on a row of their own, so the buttons always have room. */
+.calendar { container-type: inline-size; }
+.calendar .legend { order: 1; }
+.calendar .add-event { order: 2; }
+@container (max-width: 720px) {
+  .calendar .panel-head { flex-wrap: wrap; row-gap: 8px; }
+  .calendar .legend { order: 3; flex-basis: 100%; justify-content: flex-start; margin: 0; }
+  .calendar .add-event { margin-left: auto; }
+}
+@container (max-width: 470px) {
+  .calendar .panel-head { column-gap: 6px; }
+  .calendar .view-switch button { padding: 6px 9px; font-size: 14px; }
+  .calendar .week-nav button { padding: 6px 7px; font-size: 14px; }
+  .calendar .week-nav .week-label { min-width: 0; }
+  .calendar .week-nav #week-prev, .calendar .week-nav #week-next { padding: 4px 9px 6px; }
+}
+.more-days { width: 100%; margin-top: 4px; padding: 10px 0 2px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--muted);
+  font-size: 15px; font-weight: 600; text-align: left; }
+/* Wide enough: the days stand side by side. */
+@container (min-width: 700px) {
+  .days { display: grid; grid-template-columns: repeat(auto-fit, minmax(204px, 1fr)); gap: 12px 20px; }
+  .days .day, .days .day.today { border-top: 0; padding: 12px; margin: 0; }
+  .days .day-head { flex-wrap: wrap; column-gap: 8px; }
+  .days .event { grid-template-columns: 58px minmax(0, 1fr); }
+  .more-days { margin-top: 10px; }
 }
 
 .day { padding: 10px 0 12px; border-top: 1px solid var(--line); }
@@ -885,9 +1047,6 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
   max-width: 90vw;
 }
 
-body.no-side .grid { grid-template-columns: minmax(0, var(--calendar-width-alone, 1.5fr)) minmax(0, 1fr); }
-body.week-view { --calendar-width: 2fr; --calendar-width-alone: 2.2fr; }
-
 /* ---------- ambience: weather and holidays (ambience.js) ---------- */
 
 .ambience { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 8; }
@@ -920,38 +1079,51 @@ body.amb-fog::after {
 
 /* ---------- portrait iPad ---------- */
 
+@media (max-width: 1100px) {
+  .topbar { gap: 20px; }
+  #setup-link span[data-i18n] { display: none; } /* the cog will do */
+}
 @media (max-width: 1000px) {
   .time { font-size: 64px; }
   .weather-hours { display: none; }
   .weather-icon { font-size: 40px; }
   .weather-temp { font-size: 34px; }
-  .grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .calendar { grid-column: 1 / -1; }
-  body.no-side .grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- phones: stack and let the page scroll ---------- */
 
 @media (max-width: 640px) {
   body { height: auto; min-height: 100vh; overflow: visible; padding-left: 16px; padding-right: 16px; }
-  .topbar { gap: 14px; }
   .time { font-size: 48px; }
   .weekday { font-size: 22px; }
   .fulldate { font-size: 16px; }
   .family-title { display: none; }
-  .topbar { flex-wrap: wrap; }
-  .weather { margin-left: 0; order: 3; width: 100%; }
-  .weather:not([hidden]) + .topbar-right { margin-left: auto; }
+  /* Three rows: the time and date, the weather and links, the status and voice. */
+  .topbar { flex-wrap: wrap; gap: 8px 14px; }
+  .topbar::after { content: ""; order: 1; width: 100%; }
+  .topbar-right { display: contents; }
+  .weather { order: 2; margin: 0; }
+  .status { order: 2; margin-left: auto; }
+  .status.ok .status-text { display: none; }
+  .header-links { order: 3; }
+  .top-actions { order: 3; margin-left: auto; }
+  .refresh, #arrange span { display: none; } /* a tap on the time refreshes too */
+  #arrange { padding: 5px 10px; }
+  #arrange svg { width: 17px; height: 17px; }
   .grid { display: flex; flex-direction: column; }
-  .panel, .lists .panel { flex: none; overflow: visible; }
-  #lists, #side { overflow: visible; }
+  .column { overflow: visible; }
+  .column > .tile, .column > .tile.shrinks { flex: none; min-height: 0; }
   .panel-body { overflow: visible; }
+  .arrange-bar { position: fixed; inset: auto 0 0; flex-wrap: wrap; gap: 10px; padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); }
+  .bar-text strong { font-size: 19px; }
+  .tray { flex-basis: 100%; }
+  .bar-actions { margin-left: auto; }
+  .arranging .tile { touch-action: pan-y; }
+  .arranging .tile.folded .tile-summary { visibility: hidden; }
+  .arranging .tile-extra { display: none; }
   .event { grid-template-columns: 64px minmax(0, 1fr); font-size: 17px; }
   .week { flex: none; height: 560px; }
-  .calendar .panel-head { flex-wrap: wrap; }
 }
 
 /* ---------- setup page ---------- */

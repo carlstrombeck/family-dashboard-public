@@ -31,6 +31,7 @@ from .dayplan import DayPlan
 from .dinners import DinnerError, Dinners, suggest
 from .gkeep import MAX_SHARED_NOTES, ItemNotFound, KeepError, KeepLists
 from .google_auth import AuthError, GoogleAuth, NotConnected, is_revoked, parse_redirect_url
+from .layout import Layouts
 from .store import Store, StoreError, make_store, split_balance, split_waiting
 from .spotify import Spotify, SpotifyError
 
@@ -137,6 +138,7 @@ def create_app(
     voice_log = VoiceLog(store)
     plan_people = settings.split_people or ((("alex", "Alex"), ("sam", "Sam")) if settings.demo else ())
     day_plan = DayPlan(store, plan_people) if plan_people else None
+    layouts = Layouts(store)
     dinners: Dinners | None = None
     if settings.demo or settings.anthropic_key:
         dinners = Dinners(store, demo.dinners if settings.demo else
@@ -373,6 +375,19 @@ def create_app(
             raise ApiError(400, "bad_choice", "That can't be chosen.") from exc
         return with_store(lambda: planner().days(chosen, 1))[0]
 
+    # How the tiles are arranged. Shared by everyone's screens of the same kind (public/layout.js).
+
+    @app.get("/api/layout")
+    def saved_layouts():
+        return {"layouts": with_store(layouts.all)}
+
+    @app.put("/api/layout/{screen}")
+    def save_layout(screen: str, layout: dict | None = Body(None, embed=True)):
+        try:
+            return {"layouts": with_store(lambda: layouts.put(screen, layout))}
+        except ValueError as exc:
+            raise ApiError(400, "bad_layout", "That layout can't be saved.") from exc
+
     def with_dinners(fn: Callable):
         if dinners is None:
             raise ApiError(404, "dinners_off", "Set ANTHROPIC_API_KEY for dinner suggestions.")
@@ -419,6 +434,15 @@ def create_app(
         ids = with_keep(lambda k: k.add_items(target["id"], items))[1] if items else []
         with_dinners(lambda d: d.put(chosen, {**dish, "shopped": True}, today_here()))
         return {"list": target["title"], "list_id": target["id"], "items": items, "ids": ids}
+
+    @app.post("/api/dinners/{day}/shop/undo")
+    def undo_shop_for_dinner(day: str, list_id: str = Body(), ids: list[str] = Body(max_length=50)):
+        chosen = parse_day(day)
+        with_keep(lambda k: k.delete_items(list_id, ids))
+        dish = with_dinners(lambda d: d.get(chosen))
+        if dish:
+            with_dinners(lambda d: d.put(chosen, {**dish, "shopped": False}, today_here()))
+        return {"ok": True}
 
     def forget_events() -> None:
         cache.discard(lambda key: isinstance(key, tuple) and key[0] == "events")

@@ -1,15 +1,18 @@
 // Kitchen dashboard front end. Plain ES modules, no build step, written for Safari on iPad.
 
 import { setAmbience } from "./ambience.js";
+import { h } from "./dom.js";
+import { addTile, agendaDays, arrangeSoon, isArranging, openTile, removeTile, rest, setAgendaDays, setUpTiles,
+  startArranging, stepper, useLayouts } from "./layout.js";
 
 const CALENDAR_DAYS = 7;
 const WEEK_MIN_HOURS = 6; // the week view never zooms in closer than this
 const WEEK_DEFAULT_HOURS = [8, 18]; // when the week has no timed events
 const VIEW_KEY = "calendarView";
-const BACK_TO_TODAY_MS = 2 * 60_000; // a browsed week returns to today after two minutes untouched
+const BACK_TO_TODAY_MS = 2 * 60_000; // two minutes untouched: back to today, and opened tiles fold again
 // How often each part asks for news. The server keeps answers about as long, so this is what it costs.
 const REFRESH = { calendar: 2 * 60_000, lists: 30_000, weather: 10 * 60_000, accounts: 60_000, trips: 10 * 60_000,
-  spotify: 10_000, version: 5 * 60_000, plan: 60_000, dinners: 10 * 60_000 };
+  spotify: 10_000, version: 5 * 60_000, plan: 60_000, dinners: 10 * 60_000, layout: 45_000 };
 const TOMORROW_WEATHER_FROM = 20; // from 20:00 the header shows tomorrow's weather
 const REQUEST_TIMEOUT = 20_000;
 const LINGER_MS = 4_000; // a ticked item stays in place briefly so a wrong tap is easy to undo
@@ -55,6 +58,12 @@ const STRINGS = {
     dinner: "Dinner", tonight: "Tonight", swap: "Swap", shop: "Shop for it", shopped: "On the list", recipe: "Recipe",
     minutes: (n) => `${n} min`, ingredients: "Ingredients", nothingToBuy: "Everything is already on the list",
     onList: (n, list) => `${n} item${n === 1 ? "" : "s"} → ${list}`, tapToListen: (name) => `Tap for ${name}`, queued: "Waiting…",
+    now: "Now", cdLeft: (n) => (n === 1 ? "1 day left" : `${n} days left`), fewerDays: "Show fewer days",
+    moreDays: (n) => `Show the whole week${n ? ` · ${n} more event${n === 1 ? "" : "s"}` : ""}`,
+    dropsOff: (n) => `${n} drops off`, picksUp: (n) => `${n} picks up`, notPlanned: "Nothing chosen yet",
+    arrange: "Arrange", arrangeTitle: "Arrange the tiles", arrangeHint: "Drag to move. Pull a lower edge to change the height.",
+    arrangeHintNarrow: "Hold and drag to change the order.", done: "Done", resetLayout: "Reset", layoutReset: "The tiles arrange themselves again",
+    columns: "Columns", daysShown: "Days", hiddenTiles: "Hidden", foldTile: "Fold", openTile: "Open", hideTile: "Hide", fold: "Fold or open",
   },
   sv: {
     calendar: "Kalender", agenda: "Schema", today: "Idag", tomorrow: "Imorgon", allDay: "Heldag",
@@ -96,6 +105,12 @@ const STRINGS = {
     dinner: "Middag", tonight: "Ikväll", swap: "Byt", shop: "Handla", shopped: "På listan", recipe: "Recept",
     minutes: (n) => `${n} min`, ingredients: "Ingredienser", nothingToBuy: "Allt står redan på listan",
     onList: (n, list) => `${n} ${n === 1 ? "vara" : "varor"} → ${list}`, tapToListen: (name) => `Tryck för ${name}`, queued: "Väntar…",
+    now: "Nu", cdLeft: (n) => (n === 1 ? "1 dag kvar" : `${n} dagar kvar`), fewerDays: "Visa färre dagar",
+    moreDays: (n) => `Visa hela veckan${n ? ` · ${n} ${n === 1 ? "händelse" : "händelser"} till` : ""}`,
+    dropsOff: (n) => `${n} lämnar`, picksUp: (n) => `${n} hämtar`, notPlanned: "Inget valt än",
+    arrange: "Ordna", arrangeTitle: "Ordna rutorna", arrangeHint: "Dra för att flytta. Dra i nederkanten för att ändra höjden.",
+    arrangeHintNarrow: "Håll och dra för att ändra ordningen.", done: "Klar", resetLayout: "Återställ", layoutReset: "Rutorna ordnar sig själva igen",
+    columns: "Kolumner", daysShown: "Dagar", hiddenTiles: "Dolda", foldTile: "Minimera", openTile: "Öppna", hideTile: "Dölj", fold: "Minimera eller öppna",
   },
 };
 
@@ -123,22 +138,6 @@ let t = STRINGS.en;
 let fmt = makeFormats("en-GB");
 
 // ---------- helpers ----------
-
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value == null || value === false) continue;
-    if (key === "class") el.className = value;
-    else if (key === "style") for (const [k, v] of Object.entries(value)) el.style.setProperty(k, v);
-    else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? "" : value);
-  }
-  for (const child of children.flat()) {
-    if (child == null || child === false) continue;
-    el.append(child instanceof Node ? child : String(child));
-  }
-  return el;
-}
 
 function makeFormats(locale) {
   return {
@@ -255,7 +254,7 @@ function problem(error, fallbackTitle) {
 
 // ---------- header ----------
 
-// A countdown (COUNTDOWN_TO / COUNTDOWN_LABEL) in the right-hand column, ticking every second.
+// A countdown (COUNTDOWN_TO / COUNTDOWN_LABEL), ticking every second.
 const COUNTDOWN_LINGER_MS = 14 * 86_400_000; // after the day, "Today!" stays two weeks, then it goes
 
 function renderCountdown(now) {
@@ -266,7 +265,7 @@ function renderCountdown(now) {
   const show = Number.isFinite(left) && left > -COUNTDOWN_LINGER_MS;
   if (panel.hidden === show) {
     panel.hidden = !show;
-    fitSide();
+    arrangeSoon();
   }
   if (!show) return;
   $("cd-label").textContent = cd.label;
@@ -292,6 +291,11 @@ function renderCountdown(now) {
     h("span", { class: "cd-num" }, i ? pad(n) : String(n)), h("span", { class: "cd-unit" }, t.cdUnits[i]))));
 }
 
+function countdownSummary() {
+  const left = new Date(state.config.countdown.to) - new Date();
+  return left > 0 ? t.cdLeft(Math.floor(left / 86_400_000)) : `🎉 ${t.cdDone}`;
+}
+
 function tickClock() {
   const now = new Date();
   if (now.getSeconds() === 0) updateAmbience(now); // holidays start and end on the minute
@@ -307,7 +311,11 @@ function tickClock() {
     loadCalendar();
   }
   state.dayKey = dayKey;
-  if (state.weekOffset && Date.now() - state.lastTouch > BACK_TO_TODAY_MS) showWeek(0);
+  if (Date.now() - state.lastTouch > BACK_TO_TODAY_MS) {
+    if (state.wholeWeek) { state.wholeWeek = false; renderCalendar(); }
+    if (state.weekOffset) showWeek(0);
+    rest();
+  }
 
   if (now.getMinutes() !== state.minute) {
     state.minute = now.getMinutes();
@@ -412,7 +420,6 @@ function renderCalendar() {
   const week = state.view === "week";
   $("calendar-panel").classList.toggle("week-mode", week);
   agenda.classList.toggle("loading", !!state.calendar && state.calendar.offset !== state.weekOffset);
-  document.body.classList.toggle("week-view", week);
   for (const button of $("view-switch").children) {
     button.classList.toggle("on", button.dataset.view === state.view);
     button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
@@ -421,6 +428,7 @@ function renderCalendar() {
   if (!data) {
     agenda.replaceChildren(state.calendarError ? problem(state.calendarError) : "");
     legend.replaceChildren();
+    arrangeSoon();
     return;
   }
 
@@ -443,13 +451,39 @@ function renderCalendar() {
     days.push({ i, dayStart, dayEnd, events: eventsOn(events, dayStart, dayEnd) });
   }
 
-  const content = week ? [weekView(days, now, colorOf)] : days.map((day) => agendaDay(day, now, colorOf));
+  // The agenda has the next few days (three, or what's been chosen); the whole week on request or when browsing.
+  const few = agendaDays();
+  const shown = first || state.wholeWeek ? days : days.slice(0, few);
+  const content = week ? [weekView(days, now, colorOf)]
+    : [h("div", { class: "days" }, shown.map((day) => agendaDay(day, now, colorOf)))];
+  if (!week && !first && few < CALENDAR_DAYS) {
+    const seen = new Set(days.slice(0, few).flatMap((day) => day.events.map((e) => e.id)));
+    const more = new Set(days.slice(few).flatMap((day) => day.events.map((e) => e.id)).filter((id) => !seen.has(id)));
+    content.push(h("button", {
+      type: "button", class: "more-days", onclick: () => { state.wholeWeek = !state.wholeWeek; renderCalendar(); },
+    }, state.wholeWeek ? t.fewerDays : t.moreDays(more.size)));
+  }
   if (state.calendarError) content.unshift(problem(state.calendarError));
   if (data.errors && data.errors.length) {
     content.push(h("div", { class: "cal-errors" },
       `${t.couldNotLoad}: ${data.errors.map((e) => e.calendar).join(", ")}`));
   }
   agenda.replaceChildren(...content);
+  arrangeSoon();
+}
+
+// The folded calendar: what's on now or next.
+function calendarSummary() {
+  const now = new Date();
+  const events = ((state.calendar && !state.calendar.offset && state.calendar.events) || [])
+    .map((e) => ({ ...e, s: parseWhen(e.start, e.allDay), e: parseWhen(e.end, e.allDay) }))
+    .filter((e) => e.e > now).sort((a, b) => a.s - b.s);
+  const next = events.find((e) => !e.allDay && e.s < addDays(startOfDay(now), 1)) || events[0];
+  if (!next) return t.nothing;
+  const days = Math.round((startOfDay(next.s) - startOfDay(now)) / 86_400_000);
+  const day = days <= 0 ? "" : days === 1 ? t.tomorrow : cap(fmt.weekday.format(next.s));
+  const time = next.allDay ? (days <= 0 ? t.today : "") : next.s <= now ? t.now : fmt.time.format(next.s);
+  return `${[day, time].filter(Boolean).join(" ")} · ${next.title || t.noTitle}`;
 }
 
 function agendaDay({ i, dayStart, dayEnd, events }, now, colorOf) {
@@ -820,7 +854,10 @@ const SP_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v
 
 function renderSpotify() {
   const sp = state.spotify;
-  $("spotify-panel").hidden = !sp;
+  if ($("spotify-panel").hidden === !!sp) {
+    $("spotify-panel").hidden = !sp;
+    arrangeSoon();
+  }
   if (!sp) return;
   const item = sp.item;
   $("spotify-panel").classList.toggle("idle", !item);
@@ -894,19 +931,28 @@ async function loadTrips() {
   renderTrips();
 }
 
+function tripPlace(trip) {
+  const sv = document.documentElement.lang === "sv";
+  return trip.destination.split(" → ").map((p) => (sv && PLACES_SV[p]) || p).join(" → ");
+}
+
+const tripWhen = (trip) => (new Date(trip.start) <= new Date() ? t.tripNow
+  : t.tripIn(Math.round((startOfDay(new Date(trip.start)) - startOfDay(new Date())) / 86_400_000)));
+
+function tripsSummary() {
+  const [next] = state.trips || [];
+  return next && `${tripIcons(next.modes)} ${tripPlace(next)} · ${tripWhen(next).toLowerCase()}`;
+}
+
 function renderTrips() {
   const trips = state.trips || [];
   $("trips-panel").hidden = !trips.length;
-  arrangeTiles();
+  arrangeSoon();
   if (!trips.length) return;
-  const sv = document.documentElement.lang === "sv";
-  const place = (name) => name.split(" → ").map((p) => (sv && PLACES_SV[p]) || p).join(" → ");
-  const today = startOfDay(new Date());
   $("trips").replaceChildren(...trips.map((trip) => {
     const start = new Date(trip.start);
     const end = trip.end && new Date(trip.end);
     const away = start <= new Date();
-    const days = Math.round((startOfDay(start) - today) / 86_400_000);
     const nights = end ? Math.round((startOfDay(end) - startOfDay(start)) / 86_400_000) : null;
     const when = [
       end ? `${fmt.shortDate.format(start)} – ${fmt.shortDate.format(end)}` : fmt.shortDate.format(start),
@@ -914,8 +960,8 @@ function renderTrips() {
     ].join(" · ");
     return h("div", { class: `trip${away ? " away" : ""}` },
       h("div", { class: "trip-top" },
-        h("span", { class: "trip-place" }, h("span", { "aria-hidden": "true" }, `${tripIcons(trip.modes)} `), place(trip.destination)),
-        h("span", { class: "trip-when" }, away ? t.tripNow : t.tripIn(days))),
+        h("span", { class: "trip-place" }, h("span", { "aria-hidden": "true" }, `${tripIcons(trip.modes)} `), tripPlace(trip)),
+        h("span", { class: "trip-when" }, tripWhen(trip))),
       h("div", { class: "trip-detail" }, when, h("span", { class: "trip-flights" }, trip.flights.join(" · "))));
   }));
 }
@@ -993,7 +1039,7 @@ function renderPlan() {
   $("plan-panel").hidden = !day;
   if (day) {
     const isToday = shown <= new Date();
-    $("plan-title").replaceChildren(isToday ? t.today : t.tomorrow, h("span", { class: "plan-date" }, ` ${fmt.weekdayDate.format(shown)}`));
+    $("plan-title").replaceChildren(isToday ? t.today : t.tomorrow, h("span", { class: "plan-date" }, shortDay(iso).toLowerCase()));
     const chosen = planFields().some(([field]) => planValue(day, field));
     const events = ((state.calendar && state.calendar.events) || [])
       .filter((e) => !e.allDay && isoDay(new Date(e.start)) === iso && new Date(e.end) > new Date())
@@ -1008,7 +1054,18 @@ function renderPlan() {
         events[0] && h("span", { class: "plan-first" }, `${t.firstUp}: ${fmt.time.format(new Date(events[0].start))} ${events[0].title || t.noTitle}`)));
   }
   if (!$("voice-sheet").hidden && document.querySelector(".plan-days")) renderPlanSheet();
-  arrangeTiles();
+  arrangeSoon();
+}
+
+function planSummary() {
+  const day = (state.plan || []).find((d) => d.date === isoDay(planDay()));
+  if (!day) return "";
+  const people = state.config.plan;
+  const said = [
+    day.drop && t.dropsOff(people[day.drop] || t.nobody), day.pickup && t.picksUp(people[day.pickup] || t.nobody),
+    ...Object.entries(day.work).map(([id, place]) => people[id] && `${people[id]}: ${t.work[place].toLowerCase()}`),
+  ].filter(Boolean);
+  return said.join(" · ") || (day.free ? t.freeDay : t.notPlanned);
 }
 
 function renderPlanSheet() {
@@ -1053,22 +1110,27 @@ function dinnerButtons(dish) {
       dish.shopped ? `✓ ${t.shopped}` : `🛒 ${t.shop}`));
 }
 
+const comingDinners = () => (state.dinners || []).filter((d) => d.date >= isoDay(new Date()));
+
+function dinnerSummary() {
+  const [next] = comingDinners();
+  return next && (next.date === isoDay(new Date()) ? next.title : `${shortDay(next.date)}: ${next.title}`);
+}
+
 function renderDinners() {
-  const today = isoDay(new Date());
-  const dishes = (state.dinners || []).filter((d) => d.date >= today);
+  const dishes = comingDinners();
   $("dinner-panel").hidden = !dishes.length;
-  if (dishes.length) {
-    const [next, ...later] = dishes;
-    $("dinner-panel").replaceChildren(
-      h("header", { class: "panel-head" }, h("h2", {}, t.dinner), h("span", { class: "dinner-when" }, dinnerDay(next.date))),
-      h("div", { class: "panel-body" },
-        h("button", { type: "button", class: "dinner-title", onclick: () => openDinner(next) }, next.title,
-          next.minutes && h("span", { class: "dinner-minutes" }, ` ${t.minutes(next.minutes)}`)),
-        dinnerButtons(next),
-        h("div", { class: "dinner-later" }, later.map((dish) => h("button", { type: "button", onclick: () => openDinner(dish) },
-          h("span", { class: "dinner-day" }, shortDay(dish.date)), h("span", {}, dish.title))))));
-  }
-  arrangeTiles();
+  $("dinner").replaceChildren(...dishes.map((dish, i) => {
+    const busy = state.dinnerBusy === dish.date;
+    return h("div", { class: `dish${i ? "" : " next"}` },
+      h("button", { type: "button", class: "dish-open", onclick: () => openDinner(dish) },
+        h("span", { class: "dish-day" }, i ? shortDay(dish.date) : dinnerDay(dish.date)),
+        h("span", { class: "dish-title" }, dish.title)),
+      h("button", { type: "button", class: "dish-button", disabled: busy, "aria-label": t.swap, onclick: () => swapDinner(dish) }, busy ? "…" : "↻"),
+      h("button", { type: "button", class: "dish-button", disabled: busy || dish.shopped, "aria-label": dish.shopped ? t.shopped : t.shop,
+        onclick: () => shopForDinner(dish) }, dish.shopped ? "✓" : "🛒"));
+  }));
+  arrangeSoon();
 }
 
 function openDinner(dish) {
@@ -1109,11 +1171,12 @@ function shopForDinner(dish) {
     loadLists();
     if (!items.length) { toast(t.nothingToBuy); return; }
     toast(t.onList(items.length, list), { label: t.undo, run: async () => {
-      for (const id of ids) {
-        try {
-          await api(`/api/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(id)}`, { method: "DELETE" });
-        } catch { /* already gone */ }
+      try {
+        await api(`/api/dinners/${dish.date}/shop/undo`, { method: "POST", body: JSON.stringify({ list_id: listId, ids }) });
+      } catch {
+        toast(t.saveFailed);
       }
+      loadDinners();
       loadLists();
     } });
   });
@@ -1131,22 +1194,28 @@ async function loadAccounts() {
   renderAccounts();
 }
 
+function accountAmount(item) {
+  const locale = document.documentElement.lang === "sv" ? "sv-SE" : "en-GB";
+  if (item.unit === "points") return `${new Intl.NumberFormat(locale).format(item.value)} ${t.points}`;
+  try {
+    const decimals = item.decimals && !Number.isInteger(item.value) ? item.decimals : 0; // Split shows öre
+    return new Intl.NumberFormat(locale, {
+      style: "currency", currency: item.unit, minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+    }).format(item.value);
+  } catch {
+    return `${Math.round(item.value)} ${item.unit}`;
+  }
+}
+
+function accountsSummary() {
+  const items = (state.accounts && state.accounts.items) || [];
+  return [items.some((item) => item.toReview) && h("span", { class: "bang" }, "!"), items.map(accountAmount).join(" · ")];
+}
+
 function renderAccounts() {
   const items = (state.accounts && state.accounts.items) || [];
   $("accounts-panel").hidden = items.length === 0 && !state.config.financesUrl;
-  fitSide();
-  const locale = document.documentElement.lang === "sv" ? "sv-SE" : "en-GB";
-  const amount = (item) => {
-    if (item.unit === "points") return `${new Intl.NumberFormat(locale).format(item.value)} ${t.points}`;
-    try {
-      const decimals = item.decimals && !Number.isInteger(item.value) ? item.decimals : 0; // Split shows öre
-      return new Intl.NumberFormat(locale, {
-        style: "currency", currency: item.unit, minimumFractionDigits: decimals, maximumFractionDigits: decimals,
-      }).format(item.value);
-    } catch {
-      return `${Math.round(item.value)} ${item.unit}`;
-    }
-  };
+  arrangeSoon();
   const detail = (item) => {
     if (item.debtor) return t.owes(item.debtor, item.creditor);
     if (item.name === "Split") return t.settled;
@@ -1164,7 +1233,7 @@ function renderAccounts() {
   $("accounts").replaceChildren(...items.map((item) => h("div", {},
     h("div", { class: "account" },
       h("span", { class: "name" }, item.name),
-      h("span", { class: "value" }, amount(item))),
+      h("span", { class: "value" }, accountAmount(item))),
     h("div", { class: "account-detail" }, detail(item)),
     attention(item))));
 }
@@ -1376,118 +1445,87 @@ async function moveItem(list, item, afterId) {
 function listPanel(key) {
   let entry = listPanels.get(key);
   if (entry) return entry;
-  const title = h("h2");
+  const title = h("span");
   const count = h("span", { class: "badge", hidden: true });
   const input = h("input", { type: "text", placeholder: t.addItem, enterkeyhint: "done", autocomplete: "off", autocorrect: "on" });
   const form = h("form", { class: "add" }, input, h("button", { type: "submit", "aria-label": t.addItem }, "+"));
   const body = h("div", { class: "panel-body" });
-  const panel = h("section", { class: "panel list" }, h("header", { class: "panel-head" }, title, count), form, body);
-  entry = { panel, title, count, form, input, body, list: null };
+  const plus = h("button", {
+    type: "button", class: "fold-add", "aria-label": t.addItem, onclick: () => { openTile(`list:${key}`); input.focus(); },
+  }, "+");
+  const panel = h("section", { class: "panel list" },
+    h("header", { class: "panel-head" }, h("h2", {}, h("button", { type: "button", class: "tile-name" }, title)),
+      h("span", { class: "tile-summary" }), count, plus),
+    form, body);
+  entry = { panel, title, count, form, input, body, plus, list: null, empty: false, summary: "" };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (entry.list) addItem(entry.list, input);
+  });
+  entry.tile = addTile(`list:${key}`, panel, {
+    name: () => title.textContent,
+    summary: () => entry.summary,
+    order: 2,
+    home: (columns, medium) => (medium ? null : Math.min(1, columns - 1)),
+    rests: () => entry.empty, // everything's ticked: one row, until there's something on it again
+    least: 176,
+    most: (height) => Math.max(260, 0.62 * height),
   });
   listPanels.set(key, entry);
   return entry;
 }
 
-// The right-hand column holds the balances (and the finances link) and the second half of the lists.
-function fitSide() {
-  const shown = (id) => !$(id).hidden && $("side").contains($(id));
-  const empty = !["plan-panel", "accounts-panel", ...TILES].some(shown)
-    && !$("more-lists").childElementCount;
-  $("side").hidden = empty;
-  document.body.classList.toggle("no-side", empty);
+// One tile per list, kept between renders so a half-written item stays where it is.
+function syncListTiles(keys) {
+  for (const key of [...listPanels.keys()]) {
+    if (keys.includes(key)) continue;
+    removeTile(`list:${key}`);
+    listPanels.delete(key);
+  }
+  keys.forEach((key, i) => { listPanel(key).tile.order = 2 + i / 100; });
 }
 
-// Spotify lives in the header between the date and the weather when the screen is wide enough,
-// otherwise last in the middle column.
+// Spotify lives in the header between the date and the weather when the screen is wide enough, else it's a tile.
 const wideHeader = matchMedia("(min-width: 1560px)");
 
 function placeSpotify() {
   if (wideHeader.matches) $("weather").before($("spotify-panel"));
-  else $("lists").append($("spotify-panel"));
-}
-wideHeader.addEventListener("change", () => { placeSpotify(); arrangeTiles(); });
-
-const TILES = ["dinner-panel", "trips-panel", "countdown-panel"]; // placed in this order, most useful first
-
-function placeLists(panels) {
-  $("side").prepend($("plan-panel"), ...TILES.map($)); // out of the way while the lists are replaced
-  const split = Math.ceil(panels.length / 2);
-  $("lists").replaceChildren(...panels.slice(0, split), $("spotify-panel"));
-  placeSpotify();
-  $("more-lists").replaceChildren(...panels.slice(split));
-  state.tilePlaces = null;
-  arrangeTiles();
-}
-
-// Each tile goes in the column with the most room left, reckoned from how many items the lists have open.
-function arrangeTiles() {
-  const now = Date.now();
-  const lists = state.lists || [];
-  const split = Math.ceil(lists.length / 2);
-  const height = (some) => some.reduce((sum, list) => sum + 150 + 57 * (list.kind === "note" ? 3 : list.error ? 1
-    : (list.items || []).filter((it) => !it.checked || (state.lingering.get(it.id) || 0) > now).length), 0);
-  let middle = height(lists.slice(0, split)) + (wideHeader.matches || $("spotify-panel").hidden ? 0 : 100);
-  let side = height(lists.slice(split)) + ($("accounts-panel").hidden ? 0 : 200) + ($("plan-panel").hidden ? 0 : 230);
-  const size = { "dinner-panel": 260, "trips-panel": 90 + 68 * (state.trips || []).length, "countdown-panel": 165 };
-  const places = TILES.map((id) => {
-    if ($(id).hidden) return "side";
-    if (middle <= side) { middle += size[id]; return "lists"; }
-    side += size[id];
-    return "side";
-  });
-  if (places.join() !== state.tilePlaces) {
-    state.tilePlaces = places.join();
-    const inColumn = (column) => TILES.filter((_, i) => places[i] === column).map($);
-    $("lists").append(...inColumn("lists"));
-    $("plan-panel").after(...inColumn("side"));
-    placeSpotify();
-  }
-  fitSide();
+  arrangeSoon();
 }
 
 function renderLists() {
   if (state.dragging) return; // don't pull the list out from under a finger
-  if (!state.lists) {
-    if (state.listsError) {
-      placeLists([h("section", { class: "panel" },
-        h("header", { class: "panel-head" }, h("h2", {}, t.lists)),
-        h("div", { class: "panel-body" }, problem(state.listsError)))]);
-      listPanels.clear();
-    }
-    return;
-  }
-  if (!state.lists.length) {
-    placeLists([h("section", { class: "panel" },
-      h("header", { class: "panel-head" }, h("h2", {}, t.lists)),
-      h("div", { class: "panel-body" }, h("div", { class: "empty" }, t.noSharedNotes)))]);
-    listPanels.clear();
+  if (!state.lists && !state.listsError) return;
+  if (!state.lists || !state.lists.length) {
+    syncListTiles(["notice"]);
+    const entry = listPanel("notice");
+    entry.title.textContent = t.lists;
+    entry.form.hidden = entry.plus.hidden = true;
+    entry.body.replaceChildren(state.lists ? h("div", { class: "empty" }, t.noSharedNotes) : problem(state.listsError));
+    arrangeSoon();
     return;
   }
 
   const keys = state.lists.map((l, i) => l.id || `missing-${i}`);
-  if (keys.join("|") !== [...listPanels.keys()].join("|")) {
-    listPanels.clear();
-    placeLists(keys.map((key) => listPanel(key).panel));
-  }
+  syncListTiles(keys);
 
   const now = Date.now();
   state.lists.forEach((list, i) => {
     const entry = listPanel(keys[i]);
     entry.list = list.error || list.kind === "note" ? null : list;
     entry.title.textContent = list.title;
+    entry.empty = false;
+    entry.form.hidden = entry.plus.hidden = !entry.list;
     if (list.kind === "note") {
       // Shared text notes are shown read-only.
-      entry.form.hidden = true;
       entry.count.hidden = true;
+      entry.summary = (list.text || "").split("\n").find((line) => line.trim()) || "";
       entry.body.replaceChildren(h("div", { class: "note-text" }, list.text || ""));
       return;
     }
-    entry.form.hidden = !!list.error;
     if (list.error) {
       entry.count.hidden = true;
+      entry.summary = "!";
       entry.body.replaceChildren(h("div", { class: "problem" },
         list.error === "not_a_checklist" ? t.notChecklist(list.title) : t.listMissing(list.title)));
       return;
@@ -1498,10 +1536,9 @@ function renderLists() {
     const remaining = list.items.filter((it) => !it.checked).length;
     entry.count.hidden = remaining === 0;
     entry.count.textContent = String(remaining);
-    // Nothing left to do: the panel shrinks to fit and gives the others its room.
-    entry.panel.classList.toggle("all-done", open.length === 0 && !state.showChecked.has(list.id));
-
     const showDone = state.showChecked.has(list.id);
+    entry.empty = open.length === 0 && !showDone;
+    entry.summary = open.length ? open.map((it) => it.text).join(", ") : t.allDone;
     const children = [
       open.length
         ? h("ul", { class: "items" }, open.map((it) => itemButton(list, it)))
@@ -1523,7 +1560,7 @@ function renderLists() {
   });
 
   for (const [id, until] of state.lingering) if (until <= now) state.lingering.delete(id);
-  arrangeTiles();
+  arrangeSoon();
 }
 
 // ---------- sign-in ----------
@@ -2151,6 +2188,55 @@ function setUpVoice() {
   });
 }
 
+// ---------- how the tiles are arranged (layout.js) ----------
+
+let layoutWrites = Promise.resolve(); // one at a time, in order
+let layoutPending = 0;
+
+async function loadLayout() {
+  if (layoutPending) return;
+  let saved;
+  try {
+    saved = (await api("/api/layout")).layouts;
+  } catch {
+    return; // keep what's showing
+  }
+  if (!layoutPending) useLayouts(saved);
+}
+
+function saveLayout(kind, layout) {
+  layoutPending++;
+  layoutWrites = layoutWrites
+    .then(() => api(`/api/layout/${kind}`, { method: "PUT", body: JSON.stringify({ layout }) }))
+    .catch(() => toast(t.saveFailed))
+    .finally(() => { layoutPending--; });
+}
+
+// The tiles that are always there; the lists add theirs as they load.
+function placeTiles() {
+  setUpTiles({ board: $("board"), header: $("topbar"), words: () => t, save: saveLayout, toast, onDays: renderCalendar });
+  const last = (columns) => columns - 1;
+  const underCalendar = (columns, medium) => (medium ? 1 : 0);
+  addTile("calendar", $("calendar-panel"), {
+    name: () => t.calendar, summary: calendarSummary, order: 0, home: () => 0, least: 240, most: (height) => 0.8 * height,
+    weight: () => (state.view === "week" ? 2 : 1.45), fills: () => state.view === "week",
+    extra: () => state.view !== "week" && stepper(t.daysShown, agendaDays(), 1, CALENDAR_DAYS, setAgendaDays),
+  });
+  addTile("plan", $("plan-panel"), { name: () => t.planTitle, summary: planSummary, order: 1, home: underCalendar });
+  addTile("dinner", $("dinner-panel"), {
+    name: () => t.dinner, summary: dinnerSummary, order: 3, home: underCalendar, rests: () => true, least: 120,
+  });
+  addTile("trips", $("trips-panel"), { name: () => t.trips, summary: tripsSummary, order: 4, home: last, gives: 3, least: 122 });
+  addTile("countdown", $("countdown-panel"), {
+    name: () => state.config.countdown.label, summary: countdownSummary, order: 5, home: last, gives: 2,
+  });
+  addTile("accounts", $("accounts-panel"), { name: () => t.accounts, summary: accountsSummary, order: 6, home: last, gives: 1 });
+  addTile("spotify", $("spotify-panel"), { head: $("spotify-panel"), name: () => "Spotify", order: 7, gives: 4, away: () => wideHeader.matches });
+  wideHeader.addEventListener("change", placeSpotify);
+  placeSpotify();
+  $("arrange").addEventListener("click", startArranging);
+}
+
 // ---------- new versions ----------
 // When a new version of the dashboard is out, reload by itself, so nobody has to press refresh.
 // It waits until no one is in the middle of something: typing, dragging, talking to it.
@@ -2176,7 +2262,7 @@ function reloadWhenIdle() {
   // Safari may want a tap before it listens again after a reload, so with hands-free on, wait for the night.
   const hour = new Date().getHours();
   const listeningWait = voice.handsFree && !(hour >= 3 && hour < 5);
-  const busy = typing || recent || talking || listeningWait || state.dragging
+  const busy = typing || recent || talking || listeningWait || state.dragging || isArranging()
     || !$("unlock").hidden || document.querySelector(".overlay:not([hidden])");
   if (busy) { clearTimeout(state.reloadTimer); state.reloadTimer = setTimeout(reloadWhenIdle, 60_000); return; }
   location.reload();
@@ -2197,6 +2283,7 @@ async function keepAwake() {
 
 function loadAll() {
   if (state.locked) return;
+  loadLayout();
   loadCalendar();
   loadLists();
   loadWeather();
@@ -2236,6 +2323,8 @@ async function init() {
     $("apps-link").href = state.config.appsUrl;
     $("apps-link").hidden = false;
   }
+  state.view = savedView();
+  placeTiles();
   setUpVoice();
   $("vs-close").addEventListener("click", () => { closeSheet(); if ("speechSynthesis" in window) speechSynthesis.cancel(); });
   $("voice-sheet").addEventListener("click", (event) => { if (event.target === $("voice-sheet")) closeSheet(); });
@@ -2245,7 +2334,6 @@ async function init() {
     $("finances-link").hidden = false;
   }
   renderAccounts();
-  state.view = savedView();
   for (const button of $("view-switch").children) button.addEventListener("click", () => setView(button.dataset.view));
   renderWeekNav();
   $("week-prev").addEventListener("click", () => showWeek(state.weekOffset - 1));
@@ -2263,6 +2351,7 @@ async function init() {
     loadAll();
   });
   document.addEventListener("pointerdown", () => { state.lastTouch = Date.now(); keepAwake(); }, { passive: true });
+  document.addEventListener("input", () => { state.lastTouch = Date.now(); });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       keepAwake();
@@ -2284,6 +2373,7 @@ async function init() {
   every(REFRESH.spotify, loadSpotify);
   every(REFRESH.plan, loadPlan);
   every(REFRESH.dinners, loadDinners);
+  every(REFRESH.layout, loadLayout);
   every(REFRESH.version, checkVersion);
   checkVersion();
   $("sp-play").addEventListener("click", () => spotifyAction("toggle"));

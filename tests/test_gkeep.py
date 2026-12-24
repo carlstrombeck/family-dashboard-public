@@ -147,6 +147,8 @@ def test_add_several_items_and_delete_one(notes):
     assert [i["text"] for i in result["items"]] == ["Mjölk", "Bröd", "Kaffe"]
     with pytest.raises(gkeep.ItemNotFound):
         keep.delete_item(shopping.id, ids[0])
+    result = keep.delete_items(shopping.id, ids)  # one is already gone
+    assert [i["text"] for i in result["items"]] == ["Mjölk", "Bröd"]
 
 
 def test_title_mode_still_works(notes):

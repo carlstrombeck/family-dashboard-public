@@ -131,6 +131,9 @@ def test_plan_and_dinner_routes():
     assert bought["list"] == "Shopping" and bought["items"] == first["ingredients"]
     assert c.post(f"/api/dinners/{first['date']}/shop").json()["items"] == []  # already on the list
     assert c.get("/api/dinners").json()["dinners"][0]["shopped"]
+    c.post(f"/api/dinners/{first['date']}/shop/undo", json={"list_id": bought["list_id"], "ids": bought["ids"]})
+    assert not c.get("/api/dinners").json()["dinners"][0]["shopped"]
+    assert c.post(f"/api/dinners/{first['date']}/shop").json()["items"] == first["ingredients"]  # and can be bought again
     assert c.post(f"/api/dinners/{first['date']}/swap", json={"wish": ""}).json()["title"] != first["title"]
 
 

@@ -7,10 +7,11 @@ An always-on kitchen dashboard for an iPad: the family's week from Google Calend
   <img alt="The dashboard on an iPad in landscape, with demo data" src="docs/screenshot.png">
 </picture>
 
-- **Calendar:** today and the next six days from the calendars you choose, colour-coded, with the ISO week number. Switch between **Agenda** (a list per day) and **Week** (seven columns on a time grid that zooms to the hours the week's events cover). **‹ ›** (or a sideways swipe) browse earlier and later weeks; the dashboard returns to today after two minutes untouched. Tap **+** to add an event; the toast has an **Undo**.
+- **Calendar:** today and the two days after (or up to seven, see below) from the calendars you choose, colour-coded, with the ISO week number; one tap shows the whole week. Switch between **Agenda** (a list per day) and **Week** (seven columns on a time grid that zooms to the hours the week's events cover). **‹ ›** (or a sideways swipe) browse earlier and later weeks; the dashboard returns to today after two minutes untouched. Tap **+** to add an event; the toast has an **Undo**.
 - **Upcoming trips:** flights Gmail adds to the connected account's calendar ("Flight to Faro (SK 2847)"), plus flights, SJ trains and all-day events of two days or more in `TRIPS_CALENDAR` (default `DEFAULT_CALENDAR`). Leaving home starts a trip and coming home ends it. Home is `TRIPS_HOME`, by default `WEATHER_PLACE`.
 - **Who does what:** who drops off and picks up at preschool, and who works from home, at the office or is off, for the two people in `SPLIT_PEOPLE`. The tile shows today, and tomorrow from 17:00; "Plan ahead" opens two weeks. Last week's choice shows as a dashed hint. Weekends and Swedish holidays are days off.
-- **Dinner:** tonight and the next three dinners at home (days covered by a trip are skipped), suggested by Claude when `ANTHROPIC_API_KEY` is set. Swap a dish, or put its ingredients on the shopping list. `DINNER_NOTES` says who eats and what to avoid; it, the dates and recent dishes are sent to the Anthropic API.
+- **Your own arrangement:** the tiles spread over the columns by themselves so that as much as possible is in view, and fold to one row with the essentials when it gets tight. Tap a tile's name to fold or open it. Hold it and drag to move it (a mouse can drag straight away). **Arrange** in the header also changes heights, column widths, the number of columns and of days in the agenda, hides tiles, and puts everything back. The family's screens share the arrangement, one for each kind: landscape, upright tablet and phone.
+- **Dinner:** a row with tonight's dish that opens to the next three dinners at home (days covered by a trip are skipped), suggested by Claude when `ANTHROPIC_API_KEY` is set. Swap a dish, or put its ingredients on the shopping list. `DINNER_NOTES` says who eats and what to avoid; it, the dates and recent dishes are sent to the Anthropic API.
 - **Voice commands overlap:** say the next "ASCA, …" while the last one is still being carried out. They run in order and are answered together.
 - **Spotify:** what the connected account is playing and on which speaker, with play/pause and skip (Premium). Make an app at developer.spotify.com with the redirect URI `https://<dashboard>/auth/spotify/callback`, set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, then connect the account on /setup.
 - **Ambience:** snow, rain, a sunny glow or stars to match the weather outside, and the days of the year: lights in Advent, snow and lights at Christmas, Lucia candlelight, New Year's Eve fireworks, Easter, Midsummer, Halloween, and confetti on the countdown's day. Preview one with `?ambience=snow` (or `rain`, `storm`, `sun`, `stars`, `fog`, `christmas`, `advent`, `lucia`, `newyear`, `halloween`, `midsummer`, `easter`, `celebrate`); `?ambience=off` turns it off. Reduced motion keeps only what stands still.
@@ -286,10 +287,11 @@ app/
   accounts.py     EuroBonus (from Gmail)
   assistant.py    voice commands: a sentence becomes checked actions, via Claude
   voicelog.py     the log of voice commands, and undo
+  layout.py       how the tiles are arranged on each kind of screen
   cache.py        a small in-memory cache
   demo.py         sample data for DEMO_MODE
 evals/            assistant evals: cases.json, run.py, score.py, from_log.py
-public/           the dashboard page (plain HTML/CSS/JS, no build step)
+public/           the dashboard page (plain HTML/CSS/JS, no build step); layout.js places the tiles
 supabase/         migration for the storage table
 scripts/          keep_master_token.py
 tests/
