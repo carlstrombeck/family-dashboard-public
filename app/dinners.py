@@ -19,7 +19,7 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 KEY = "dinner_plan"
-MODEL = "claude-haiku-4-5"
+MODEL = "claude-opus-5-6"  # a smaller model broke the rules in DINNER_NOTES
 AHEAD = 4  # dinners at home to have planned
 HORIZON = 21  # days to look for them in, past any trips
 REMEMBER = 30  # recent dishes not to repeat
@@ -29,35 +29,38 @@ SYSTEM = """Du planerar middagar för en svensk familj. Föreslå vanlig, god hu
 vardagsmat som går att laga med varor från en vanlig svensk mataffär, i god variation: växla mellan
 fisk, kött, kyckling och vegetariskt, och mellan pasta, ris, potatis, soppa och annat. Anpassa efter
 årstiden. Måndag till torsdag: högst 35 minuter. Fredag: något lite mysigare. Lördag och söndag får ta
-längre tid. Upprepa inte rätter ur "nyligen", inte heller snarlika. Följ alltid "om familjen".
+längre tid. Upprepa inte rätter ur "nyligen", inte heller snarlika.
 
-Om en önskad rätt är angiven, planera just den. Skriv på svenska. title är kort, så som man säger det
-("Köttbullar med potatismos"). ingredients är det som ska handlas, en vara per rad med mängd för
-familjen ("Blandfärs, 500 g"), utan salt, peppar, olja, smör och vatten; högst tio. steps är högst fem
-korta steg, med ugnstemperatur och tid där det behövs."""
+"om familjen" gäller hela rätten: sås, tillbehör och tillagning också. Bearnaise, hollandaise, aioli och
+hemgjord majonnäs innehåller till exempel rå äggula. Kött, färs och fågel ska bli genomstekta; anger du en
+innertemperatur är den minst 70 grader. Kontrollera varje rätt mot "om familjen" innan du svarar.
 
-TOOL = {
-    "name": "plan_dinners",
-    "description": "Save one dinner for each requested date.",
-    "strict": True,
-    "input_schema": {
+Om en önskad rätt är angiven, planera just den, lagad så att den följer "om familjen".
+
+Skriv naturlig svenska med vanliga kokboksord. title är kort, så som man säger det ("Köttbullar med
+potatismos"). minutes är hela tiden från start till mat på bordet. ingredients är allt som ska handlas till
+rätten, en vara per rad med mängd för familjen ("Blandfärs, 500 g"), utan salt, peppar, olja, smör och
+vatten; högst tio. steps är högst fem korta steg, med ugnstemperatur och tid där det behövs, och använder
+inget som saknas i ingredients."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"dinners": {"type": "array", "description": "One dinner for each day asked for", "items": {
         "type": "object",
-        "properties": {"dinners": {"type": "array", "items": {
-            "type": "object",
-            "properties": {
-                "date": {"type": "string", "description": "YYYY-MM-DD"},
-                "title": {"type": "string"},
-                "minutes": {"type": "integer"},
-                "ingredients": {"type": "array", "items": {"type": "string"}},
-                "steps": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": ["date", "title", "minutes", "ingredients", "steps"],
-            "additionalProperties": False,
-        }}},
-        "required": ["dinners"],
+        "properties": {
+            "date": {"type": "string", "format": "date"},
+            "title": {"type": "string"},
+            "minutes": {"type": "integer"},
+            "ingredients": {"type": "array", "items": {"type": "string"}},
+            "steps": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["date", "title", "minutes", "ingredients", "steps"],
         "additionalProperties": False,
-    },
+    }}},
+    "required": ["dinners"],
+    "additionalProperties": False,
 }
+NO_LUCK = "Kunde inte hämta middagsförslag just nu."
 
 
 class DinnerError(Exception):
@@ -67,34 +70,37 @@ class DinnerError(Exception):
 def suggest(api_key: str, days: list[date], recent: list[str], notes: str, wish: str = "",
             client: anthropic.Anthropic | None = None) -> dict[str, dict]:
     """One dinner per day, by ISO date."""
-    client = client or anthropic.Anthropic(api_key=api_key, timeout=25.0, max_retries=1)
+    client = client or anthropic.Anthropic(api_key=api_key, timeout=100.0, max_retries=1)
     ask = {"dagar": [f"{WEEKDAYS_SV[d.weekday()]} {d.isoformat()}" for d in days], "nyligen": recent,
            "om familjen": notes or "två vuxna och ett barn"}
     if wish:
         ask["önskad rätt"] = wish
+    request = {
+        "model": MODEL, "max_tokens": 8000, "system": SYSTEM,
+        "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+        "messages": [{"role": "user", "content": json.dumps(ask, ensure_ascii=False)}],
+    }
     try:
-        response = client.messages.create(
-            model=MODEL, max_tokens=4096, system=SYSTEM, tools=[TOOL],
-            tool_choice={"type": "tool", "name": TOOL["name"]},
-            messages=[{"role": "user", "content": json.dumps(ask, ensure_ascii=False)}],
-        )
+        response = client.messages.create(**request)
+        if response.stop_reason == "schema_enforcement_failed":  # asking again can help
+            response = client.messages.create(**request)
     except anthropic.APIError as exc:
         log.warning("Dinner suggestions failed: %s: %s", type(exc).__name__, exc)
-        raise DinnerError("Kunde inte hämta middagsförslag just nu.") from exc
+        raise DinnerError(NO_LUCK) from exc
+    if response.stop_reason != "end_turn":  # refused or cut short: nothing in it can be trusted
+        log.warning("Dinner suggestions stopped early: %s", response.stop_reason)
+        raise DinnerError(NO_LUCK)
+    answer = next((block.text for block in reversed(response.content) if block.type == "text"), "{}")
     wanted = {d.isoformat() for d in days}
     found: dict[str, dict] = {}
-    clean = lambda values, n: [c for c in (" ".join(str(v).split())[:200] for v in values) if c][:n]
-    for block in response.content:
-        if block.type != "tool_use":
-            continue
-        for dish in block.input.get("dinners", []):
-            title = " ".join(str(dish.get("title", "")).split())[:80]
-            if title and dish.get("date") in wanted:
-                found[dish["date"]] = {"title": title, "minutes": int(dish.get("minutes") or 0) or None,
-                                       "ingredients": clean(dish.get("ingredients", []), 12),
-                                       "steps": clean(dish.get("steps", []), 6)}
+    clean = lambda values, n: [c for c in (" ".join(v.split())[:200] for v in values) if c][:n]
+    for dish in json.loads(answer).get("dinners", []):
+        title = " ".join(dish["title"].split())[:80]
+        if title and dish["date"] in wanted:
+            found[dish["date"]] = {"title": title, "minutes": dish["minutes"] or None,
+                                   "ingredients": clean(dish["ingredients"], 12), "steps": clean(dish["steps"], 6)}
     if not found:
-        raise DinnerError("Kunde inte hämta middagsförslag just nu.")
+        raise DinnerError(NO_LUCK)
     return found
 
 
@@ -138,7 +144,7 @@ class Dinners:
             known = recent + [days[k]["title"] for k in sorted(days)]
             dish = self._suggest([day], known[-REMEMBER:], wish).get(day.isoformat())
             if not dish:
-                raise DinnerError("Kunde inte hämta middagsförslag just nu.")
+                raise DinnerError(NO_LUCK)
             days[day.isoformat()] = dish
             if before and not wish:
                 recent.append(before["title"])  # swapped away: don't suggest it again soon

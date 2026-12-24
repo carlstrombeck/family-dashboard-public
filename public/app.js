@@ -1031,7 +1031,7 @@ function openPlan() {
 async function loadDinners() {
   if (!state.config.dinners) return;
   try {
-    state.dinners = (await api("/api/dinners", { timeout: 60_000 })).dinners; // new suggestions take a while
+    state.dinners = (await api("/api/dinners", { timeout: 120_000 })).dinners; // new suggestions take a while
   } catch {
     // keep what's showing
   }
@@ -1085,7 +1085,7 @@ async function dinnerAction(dish, path, done) {
   if (open) openDinner(dish);
   let result = null;
   try {
-    result = await api(`/api/dinners/${dish.date}/${path}`, { method: "POST", body: JSON.stringify({ wish: "" }), timeout: 60_000 });
+    result = await api(`/api/dinners/${dish.date}/${path}`, { method: "POST", body: JSON.stringify({ wish: "" }), timeout: 120_000 });
   } catch (err) {
     toast(err.message || t.saveFailed);
   }

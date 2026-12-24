@@ -1,3 +1,4 @@
+import json
 import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -85,14 +86,24 @@ def test_dinners_survive_a_failed_suggestion():
 
 
 def test_suggest_checks_what_claude_answers():
-    block = SimpleNamespace(type="tool_use", input={"dinners": [
+    text = json.dumps({"dinners": [
         {"date": "2027-01-11", "title": " Lax ", "minutes": 30, "ingredients": ["Lax, 600 g", " "], "steps": ["Stek."]},
         {"date": "2030-01-01", "title": "Fel dag", "minutes": 1, "ingredients": [], "steps": []}]})
-    seen = {}
-    client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: seen.update(k) or SimpleNamespace(content=[block])))
-    found = suggest("key", [MONDAY], ["Tacos"], "inga nötter", client=client)
+    asked = []
+
+    def answering(*stops):
+        stops = iter(stops)
+        create = lambda **k: asked.append(k) or SimpleNamespace(stop_reason=next(stops), content=[
+            SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)])
+        return SimpleNamespace(messages=SimpleNamespace(create=create))
+
+    found = suggest("key", [MONDAY], ["Tacos"], "inga nötter", client=answering("end_turn"))
     assert found == {"2027-01-11": {"title": "Lax", "minutes": 30, "ingredients": ["Lax, 600 g"], "steps": ["Stek."]}}
-    assert "inga nötter" in seen["messages"][0]["content"] and "Tacos" in seen["messages"][0]["content"]
+    assert "inga nötter" in asked[0]["messages"][0]["content"] and "Tacos" in asked[0]["messages"][0]["content"]
+    assert suggest("key", [MONDAY], [], "", client=answering("schema_enforcement_failed", "end_turn")) == found
+    for stops in (("refusal",), ("max_tokens",), ("schema_enforcement_failed",) * 2):
+        with pytest.raises(DinnerError):
+            suggest("key", [MONDAY], [], "", client=answering(*stops))
 
     def broken(**_):
         raise anthropic.APIConnectionError(request=httpx.Request("POST", "https://example.com"))
