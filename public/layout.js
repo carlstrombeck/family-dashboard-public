@@ -81,6 +81,7 @@ export const agendaDays = () => layout().days || DEFAULT_DAYS;
 //   weight()   how wide it wants its column; 1 is normal
 //   fills()    takes all the room there is
 //   away()     somewhere else for now (Spotify in the header)
+//   onTop      comes and goes, and when it comes it's what matters (timers)
 //   extra()    more controls while arranging
 export function addTile(id, el, options) {
   const { words: t } = app;
@@ -247,19 +248,16 @@ export function setAgendaDays(days) {
   app.onDays();
 }
 
-// For spoken commands: hide, show, fold or open a tile. Returns how to undo it, or null if there's no such tile.
+// For spoken commands: hide, fold or show a tile. Returns how to undo it.
 export function tileCommand(id, what) {
-  if (!tiles.has(id)) return null;
-  const kind = screenKind();
-  const before = layouts[kind];
+  const { hidden, min } = settings(id);
   opened.delete(id);
-  if (what === "hide") set(id, { hidden: true });
-  else if (what === "show") set(id, { hidden: undefined, min: settings(id).min ? undefined : settings(id).min });
-  else set(id, { hidden: undefined, min: what === "fold" });
-  return () => { if (screenKind() === kind) save(structuredClone(before || {})); };
+  set(id, what === "hide" ? { hidden: true } : { hidden: undefined, min: what === "fold" ? true : min && undefined });
+  if (what === "show") openTile(id);
+  return () => { opened.delete(id); set(id, { hidden, min }); };
 }
 
-export const tileNames = () => [...tiles.values()].map((tile) => ({ id: tile.id, name: tile.name(), hidden: !!settings(tile.id).hidden }));
+export const tileName = (id) => (tiles.has(id) ? tiles.get(id).name() : "");
 
 // The columns as they are on screen, with the tiles that aren't showing left where they were.
 function columnsNow() {
@@ -326,7 +324,7 @@ function fill(columns, count, shown, sizes) {
   for (const tile of left.values()) {
     const first = screenKind() === "medium" && tile.id !== "calendar" ? 1 : 0;
     const loads = result.map((ids, c) => (c < first ? Infinity : load(ids, sizes)));
-    result[tile.id === "calendar" ? 0 : loads.indexOf(Math.min(...loads))].push(tile.id);
+    result[tile.id === "calendar" ? 0 : loads.indexOf(Math.min(...loads))][tile.onTop ? "unshift" : "push"](tile.id);
   }
   return result;
 }

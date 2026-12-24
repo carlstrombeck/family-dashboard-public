@@ -151,6 +151,11 @@ class Dinners:
             self._save(days, recent, today)
         return dish, before
 
+    def titles(self, days: list[date]) -> dict[str, str]:
+        """What's planned those days, by date; nothing new is suggested."""
+        planned = self._load()[0]
+        return {d.isoformat(): planned[d.isoformat()]["title"] for d in days if d.isoformat() in planned}
+
     def get(self, day: date) -> dict | None:
         return self._load()[0].get(day.isoformat())
 

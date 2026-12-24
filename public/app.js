@@ -3,8 +3,10 @@
 import { pauseAmbience, setAmbience } from "./ambience.js";
 import { h } from "./dom.js";
 import { addTile, agendaDays, arrangeSoon, isArranging, openTile, removeTile, rest, setAgendaDays, setUpTiles,
-  startArranging, stepper, useLayouts } from "./layout.js";
+  startArranging, stepper, tileCommand, tileName, useLayouts } from "./layout.js";
 import { isDark, setUpNight, tickNight, wasDark } from "./night.js";
+import { addToTimer, isRinging, isTiming, runningTimers, setUpTimers, startTimer, stopRinging, stopTimers, timerChoices,
+  timerLength, timerSummary, withTimers } from "./timers.js";
 
 const CALENDAR_DAYS = 7;
 const WEEK_MIN_HOURS = 6; // the week view never zooms in closer than this
@@ -55,7 +57,7 @@ const STRINGS = {
     voice: "Voice command", handsFree: (name) => `Listen for “${name}”`, listening: "Listening…",
     sayName: (name) => `Say “${name}” and a command`, thinking: "On it…", paidBy: (who) => `${who} paid`,
     close: "Close", refresh: "Refresh", voiceLog: "Voice commands", noVoiceLog: "No voice commands yet.", undone: "Undone",
-    answered: "Answered", weatherShown: "Showed the weather", micBlocked: "The microphone is blocked. Allow it in Safari's settings for this site.",
+    answered: "Answered", weatherShown: "Weather", looked: (what) => `Showed ${what}`, micBlocked: "The microphone is blocked. Allow it in Safari's settings for this site.",
     heardNothing: "Didn't catch that.", voiceFailed: "Speech recognition failed",
     prevWeek: "Previous week", nextWeek: "Next week",
     planWeek: "Plan ahead", planTitle: "Who does what", dropOff: "Drop-off", pickUp: "Pick-up", nobody: "None",
@@ -69,6 +71,12 @@ const STRINGS = {
     arrange: "Arrange", arrangeTitle: "Arrange the tiles", arrangeHint: "Drag to move. Pull a lower edge to change the height.",
     arrangeHintNarrow: "Hold and drag to change the order.", done: "Done", resetLayout: "Reset", layoutReset: "The tiles arrange themselves again",
     wake: "Wake the screen", columns: "Columns", daysShown: "Days", hiddenTiles: "Hidden", foldTile: "Fold", openTile: "Open", hideTile: "Hide", fold: "Fold or open",
+    tooLate: "That can't be undone any more.", alreadyOn: (items, list) => `${items} already on ${list}`, notOnList: (items) => `didn't find ${items}`,
+    timer: "Timer", timerUp: "Time's up", timerIsUp: "Time's up!", timerDone: (names) => `${names}: time's up!`, turnOff: "Stop",
+    stopTimer: "Remove the timer", bigTimer: "Show the timer on the whole screen", timerDid: { stop: "Stopped", check: "Time left" },
+    timerNames: ["Pasta", "Eggs", "Rice", "Potatoes", "Oven", "Tea", "Screen time", "Tidy up"],
+    timerNote: (name) => `It rings on this screen.${name ? ` You can also say “${name}, timer 10 minuter”.` : ""}`,
+    tileDid: { hide: "hidden", fold: "folded", show: "showing" },
   },
   sv: {
     calendar: "Kalender", agenda: "Schema", today: "Idag", tomorrow: "Imorgon", allDay: "Heldag",
@@ -102,7 +110,7 @@ const STRINGS = {
     voice: "Röstkommando", handsFree: (name) => `Lyssna efter ”${name}”`, listening: "Lyssnar…",
     sayName: (name) => `Säg ”${name}” och vad du vill`, thinking: "Fixar…", paidBy: (who) => `${who} betalade`,
     close: "Stäng", refresh: "Uppdatera", voiceLog: "Röstkommandon", noVoiceLog: "Inga röstkommandon än.", undone: "Ångrat",
-    answered: "Svarade", weatherShown: "Visade vädret", micBlocked: "Mikrofonen är blockerad. Tillåt den i Safaris inställningar för sidan.",
+    answered: "Svarade", weatherShown: "Väder", looked: (what) => `Visade ${what}`, micBlocked: "Mikrofonen är blockerad. Tillåt den i Safaris inställningar för sidan.",
     heardNothing: "Jag hörde inget.", voiceFailed: "Taligenkänningen fungerade inte",
     prevWeek: "Föregående vecka", nextWeek: "Nästa vecka",
     planWeek: "Planera", planTitle: "Vem gör vad", dropOff: "Lämnar", pickUp: "Hämtar", nobody: "Ingen",
@@ -116,6 +124,12 @@ const STRINGS = {
     arrange: "Ordna", arrangeTitle: "Ordna rutorna", arrangeHint: "Dra för att flytta. Dra i nederkanten för att ändra höjden.",
     arrangeHintNarrow: "Håll och dra för att ändra ordningen.", done: "Klar", resetLayout: "Återställ", layoutReset: "Rutorna ordnar sig själva igen",
     wake: "Väck skärmen", columns: "Kolumner", daysShown: "Dagar", hiddenTiles: "Dolda", foldTile: "Minimera", openTile: "Öppna", hideTile: "Dölj", fold: "Minimera eller öppna",
+    tooLate: "Det går inte att ångra längre.", alreadyOn: (items, list) => `${items} finns redan på ${list}`, notOnList: (items) => `hittade inte ${items}`,
+    timer: "Timer", timerUp: "Klart!", timerIsUp: "Tiden är ute!", timerDone: (names) => `${names}: tiden är ute!`, turnOff: "Stäng av",
+    stopTimer: "Ta bort timern", bigTimer: "Visa timern på hela skärmen", timerDid: { stop: "Stoppad", check: "Tid kvar" },
+    timerNames: ["Pasta", "Ägg", "Ris", "Potatis", "Ugnen", "Te", "Skärmtid", "Städa"],
+    timerNote: (name) => `Det ringer på den här skärmen.${name ? ` Du kan också säga ”${name}, timer 10 minuter”.` : ""}`,
+    tileDid: { hide: "gömd", fold: "minimerad", show: "framme" },
   },
 };
 
@@ -169,6 +183,7 @@ function setLanguage(preferred) {
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const daysFromToday = (d) => Math.round((startOfDay(d) - startOfDay(new Date())) / 86_400_000);
 const pad = (n) => String(n).padStart(2, "0");
 
 function isoLocal(d) {
@@ -308,15 +323,18 @@ function tickClock() {
   if (state.spotify) tickSpotify();
   $("time").textContent = fmt.time.format(now);
   $("weekday").textContent = cap(fmt.weekday.format(now));
-  $("fulldate").textContent = `${fmt.date.format(now)} · ${t.week} ${isoWeek(now)}`;
 
   const dayKey = now.toDateString();
+  if (dayKey !== state.dayKey) {
+    $("fulldate").replaceChildren(h("span", { class: "long" }, `${fmt.date.format(now)} · ${t.week} ${isoWeek(now)}`),
+      h("span", { class: "short" }, `${fmt.shortDate.format(now)} · ${t.week[0].toLowerCase()}. ${isoWeek(now)}`)); // narrow screens
+  }
   if (state.dayKey && dayKey !== state.dayKey) { // midnight: move the week along
     renderWeekNav();
     loadCalendar();
   }
   state.dayKey = dayKey;
-  tickNight(now, state.config.night, state.lastTouch, t.wake, () => nightLines(now));
+  tickNight(now, isTiming() ? null : state.config.night, state.lastTouch, t.wake, () => nightLines(now));
   if (Date.now() - state.lastTouch > BACK_TO_TODAY_MS) {
     if (state.wholeWeek) { state.wholeWeek = false; renderCalendar(); }
     if (state.weekOffset) showWeek(0);
@@ -335,7 +353,7 @@ function tickClock() {
   // Reload once a night so the screen never runs for weeks straight. New versions are picked up anyway
   // (checkVersion). Safari stops listening after a reload until someone taps, so with hands-free on, weekly.
   const often = voice.handsFree ? 6 * 86_400_000 : 3_600_000;
-  if (now.getHours() === 3 && Date.now() - state.loadedAt > often) reloadIfOnline();
+  if (now.getHours() === 3 && Date.now() - state.loadedAt > often && !isTiming()) reloadIfOnline();
 }
 
 // Without a network a reload would leave the browser's error page up until somebody notices.
@@ -392,6 +410,7 @@ async function loadCalendar() {
     if (!(err.code === "network" && state.calendar && state.calendar.offset === offset)) state.calendarError = err;
   }
   renderCalendar();
+  renderPlan(); // what's first in the morning
 }
 
 // Seven days at a time: offset 0 is today and the six days after it.
@@ -439,6 +458,9 @@ function eventRow(event, dayStart, dayEnd, now, color) {
       event.location && h("span", { class: "where" }, event.location.split(",")[0])));
 }
 
+// Events with their start (s) and end (e) as dates.
+const dated = (events) => events.map((e) => ({ ...e, s: parseWhen(e.start, e.allDay), e: parseWhen(e.end, e.allDay) }));
+
 // Events on one day, all-day and day-covering ones first, then by start time.
 function eventsOn(events, dayStart, dayEnd) {
   return events
@@ -472,7 +494,7 @@ function renderCalendar() {
     : []));
   $("add-event").hidden = !(data.canAdd && data.calendars.some((c) => c.writable));
 
-  const events = data.events.map((e) => ({ ...e, s: parseWhen(e.start, e.allDay), e: parseWhen(e.end, e.allDay) }));
+  const events = dated(data.events);
   const now = new Date();
   const today = startOfDay(now);
   const colorOf = (e) => colors[e.calendar] || "#8e8e93";
@@ -508,12 +530,11 @@ function renderCalendar() {
 // The folded calendar: what's on now or next.
 function calendarSummary() {
   const now = new Date();
-  const events = ((state.calendar && !state.calendar.offset && state.calendar.events) || [])
-    .map((e) => ({ ...e, s: parseWhen(e.start, e.allDay), e: parseWhen(e.end, e.allDay) }))
+  const events = dated((state.calendar && !state.calendar.offset && state.calendar.events) || [])
     .filter((e) => e.e > now).sort((a, b) => a.s - b.s);
   const next = events.find((e) => !e.allDay && e.s < addDays(startOfDay(now), 1)) || events[0];
   if (!next) return t.nothing;
-  const days = Math.round((startOfDay(next.s) - startOfDay(now)) / 86_400_000);
+  const days = daysFromToday(next.s);
   const day = days <= 0 ? "" : days === 1 ? t.tomorrow : cap(fmt.weekday.format(next.s));
   const time = next.allDay ? (days <= 0 ? t.today : "") : next.s <= now ? t.now : fmt.time.format(next.s);
   return `${[day, time].filter(Boolean).join(" ")} · ${next.title || t.noTitle}`;
@@ -521,10 +542,12 @@ function calendarSummary() {
 
 function agendaDay({ i, dayStart, dayEnd, events }, now, colorOf) {
   const name = i === 0 ? t.today : i === 1 ? t.tomorrow : cap(fmt.weekday.format(dayStart));
-  const date = i < 2 ? cap(fmt.weekdayDate.format(dayStart)) : fmt.shortDate.format(dayStart);
+  const date = i === 0 ? cap(fmt.weekdayDate.format(dayStart)) : i === 1 ? shortDay(isoDay(dayStart)).toLowerCase() : fmt.shortDate.format(dayStart);
   const weekend = dayStart.getDay() === 0 || dayStart.getDay() === 6;
+  const forecast = i > 0 && forecastFor(isoDay(dayStart)); // today's is in the header
   return h("div", { class: `day${i === 0 ? " today" : ""}${weekend ? " weekend" : ""}` },
-    h("div", { class: "day-head" }, h("span", { class: "day-name" }, name), h("span", { class: "day-date" }, date)),
+    h("div", { class: "day-head" }, h("span", { class: "day-name" }, name), h("span", { class: "day-date" }, date),
+      forecast && h("span", { class: "day-weather" }, `${weatherIcon(forecast.code)} ${degrees(forecast.max)}`)),
     events.length
       ? h("ul", { class: "events" }, events.map((e) => eventRow(e, dayStart, dayEnd, now, colorOf(e))))
       : h("div", { class: "empty" }, t.nothing));
@@ -816,6 +839,7 @@ function weatherIcon(code, isDay = true) {
 }
 
 const degrees = (value) => (value == null ? "–" : `${Math.round(value)}°`);
+const forecastFor = (iso) => state.weather && state.weather.days.find((d) => d.date === iso);
 
 async function loadWeather() {
   if (!state.config.weather) return;
@@ -825,6 +849,8 @@ async function loadWeather() {
     // Keep the last forecast on a blip; the header just shows what it has.
   }
   renderWeather();
+  renderCalendar(); // the days have theirs
+  renderPlan(); // and so has tomorrow
 }
 
 function updateAmbience(now = new Date()) {
@@ -859,8 +885,8 @@ function renderWeather() {
       !tomorrow && h("span", { class: "weather-temp" }, degrees(data.now.temp)),
       h("div", { class: "weather-text" },
         h("div", { class: "weather-label" }, tomorrow ? t.tomorrow : t.today),
-        h("div", { class: "weather-range" }, `↑${degrees(day.max)} ↓${degrees(day.min)}`),
-        extras.length > 0 && h("div", { class: "weather-extra" }, extras.join("  ")))),
+        h("div", { class: "weather-range" }, h("span", {}, `↑${degrees(day.max)}`), " ", h("span", {}, `↓${degrees(day.min)}`)),
+        extras.length > 0 && h("div", { class: "weather-extra" }, extras.flatMap((x) => [h("span", {}, x), " "])))),
     slots.length > 0 && h("div", { class: "weather-hours" }, slots.map((x) => h("div", { class: "weather-hour" },
       h("div", { class: "h" }, x.time.slice(11, 13)),
       h("div", { class: "i" }, weatherIcon(x.code, x.isDay)),
@@ -1089,7 +1115,7 @@ function renderPlan() {
     $("plan-title").replaceChildren(isToday ? t.today : t.tomorrow, h("span", { class: "plan-date" }, shortDay(iso).toLowerCase()));
     const chosen = planFields().some(([field]) => planValue(day, field));
     const first = firstUp(iso);
-    const forecast = state.weather && state.weather.days.find((d) => d.date === iso);
+    const forecast = forecastFor(iso);
     $("plan").replaceChildren(
       day.free && !chosen ? h("div", { class: "plan-free" }, t.freeDay)
         : h("div", { class: "plan-fields" }, planFields().map((f) => planChoice(day, f))),
@@ -1102,15 +1128,18 @@ function renderPlan() {
   arrangeSoon();
 }
 
-function planSummary() {
-  const day = (state.plan || []).find((d) => d.date === isoDay(planDay()));
-  if (!day) return "";
+// "Alex drops off", "Sam: office"
+function planLines(day) {
   const people = state.config.plan;
-  const said = [
+  return [
     day.drop && t.dropsOff(people[day.drop] || t.nobody), day.pickup && t.picksUp(people[day.pickup] || t.nobody),
     ...Object.entries(day.work).map(([id, place]) => people[id] && `${people[id]}: ${t.work[place].toLowerCase()}`),
   ].filter(Boolean);
-  return said.join(" · ") || (day.free ? t.freeDay : t.notPlanned);
+}
+
+function planSummary() {
+  const day = (state.plan || []).find((d) => d.date === isoDay(planDay()));
+  return day ? planLines(day).join(" · ") || (day.free ? t.freeDay : t.notPlanned) : "";
 }
 
 function renderPlanSheet() {
@@ -1141,7 +1170,7 @@ async function loadDinners() {
 }
 
 function dinnerDay(date) {
-  const days = Math.round((parseWhen(date, true) - startOfDay(new Date())) / 86_400_000);
+  const days = daysFromToday(parseWhen(date, true));
   return days === 0 ? t.tonight : days === 1 ? t.tomorrow : cap(fmt.weekdayDate.format(parseWhen(date, true)));
 }
 
@@ -1182,7 +1211,8 @@ function openDinner(dish) {
   showSheet(`${dinnerDay(dish.date)} · ${dish.title}`, h("div", { class: "recipe" },
     dinnerButtons(dish),
     h("h3", {}, t.ingredients), h("ul", {}, dish.ingredients.map((i) => h("li", {}, i))),
-    h("h3", {}, t.recipe), h("ol", {}, dish.steps.map((step) => h("li", {}, step)))));
+    h("h3", {}, t.recipe), h("ol", {}, dish.steps.map((step) => h("li", {}, withTimers(step, timerTapped))))));
+  keepSheet(COOKING_MS);
 }
 
 async function dinnerAction(dish, path, done) {
@@ -1211,13 +1241,13 @@ function swapDinner(dish) {
 }
 
 function shopForDinner(dish) {
-  return dinnerAction(dish, "shop", ({ list, list_id: listId, items, ids }) => {
+  return dinnerAction(dish, "shop", ({ list, list_id: listId, items, ids, ticked }) => {
     state.dinners = state.dinners.map((d) => (d.date === dish.date ? { ...d, shopped: true } : d));
     loadLists();
     if (!items.length) { toast(t.nothingToBuy); return; }
     toast(t.onList(items.length, list), { label: t.undo, run: async () => {
       try {
-        await api(`/api/dinners/${dish.date}/shop/undo`, { method: "POST", body: JSON.stringify({ list_id: listId, ids }) });
+        await api(`/api/dinners/${dish.date}/shop/undo`, { method: "POST", body: JSON.stringify({ list_id: listId, ids, ticked }) });
       } catch {
         toast(t.saveFailed);
       }
@@ -1350,6 +1380,7 @@ async function decideReview(entry, action) {
 
 // ---------- lists ----------
 
+const MAX_SUGGESTED = 4;
 const listPanels = new Map(); // key -> { panel, count, body, form }
 
 async function loadLists() {
@@ -1402,9 +1433,11 @@ async function addItem(list, input) {
   input.value = "";
   state.pendingWrites++;
   try {
-    replaceList(await api(`/api/lists/${encodeURIComponent(list.id)}/items`, {
+    const { added, ...updated } = await api(`/api/lists/${encodeURIComponent(list.id)}/items`, {
       method: "POST", body: JSON.stringify({ text }),
-    }));
+    });
+    replaceList(updated);
+    if (added.was === "open") toast(t.alreadyOn(added.text, list.title));
   } catch (err) {
     if (!input.value) input.value = text;
     toast(t.saveFailed);
@@ -1412,6 +1445,18 @@ async function addItem(list, input) {
     state.pendingWrites--;
     renderLists();
   }
+}
+
+// While somebody types: what's been on the list before and fits. A tap puts it back.
+function suggestItems({ list, input, before }) {
+  const typed = input.value.trim().toLowerCase();
+  const texts = typed && list ? [...new Set(list.items.filter((it) => it.checked).map((it) => it.text))] : [];
+  const fits = texts.filter((text) => text.toLowerCase().includes(typed));
+  const place = (text) => (text.toLowerCase() === typed ? 0 : text.toLowerCase().startsWith(typed) ? 1 : 2);
+  fits.sort((a, b) => place(a) - place(b));
+  before.replaceChildren(...fits.slice(0, MAX_SUGGESTED).map((text) => h("button", {
+    type: "button", class: "chip", onclick: () => { input.value = text; addItem(list, input); before.replaceChildren(); input.focus(); },
+  }, text)));
 }
 
 function itemButton(list, item) {
@@ -1494,7 +1539,8 @@ function listPanel(key) {
   const title = h("span");
   const count = h("span", { class: "badge", hidden: true });
   const input = h("input", { type: "text", placeholder: t.addItem, enterkeyhint: "done", autocomplete: "off", autocorrect: "on" });
-  const form = h("form", { class: "add" }, input, h("button", { type: "submit", "aria-label": t.addItem }, "+"));
+  const before = h("div", { class: "before", onpointerdown: (event) => event.preventDefault() }); // the cursor stays in the field
+  const form = h("form", { class: "add" }, input, h("button", { type: "submit", "aria-label": t.addItem }, "+"), before);
   const body = h("div", { class: "panel-body" });
   const plus = h("button", {
     type: "button", class: "fold-add", "aria-label": t.addItem, onclick: () => { openTile(`list:${key}`); input.focus(); },
@@ -1503,11 +1549,14 @@ function listPanel(key) {
     h("header", { class: "panel-head" }, h("h2", {}, h("button", { type: "button", class: "tile-name" }, title)),
       h("span", { class: "tile-summary" }), count, plus),
     form, body);
-  entry = { panel, title, count, form, input, body, plus, list: null, empty: false, summary: "" };
+  entry = { panel, title, count, form, input, before, body, plus, list: null, empty: false, summary: "" };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (entry.list) addItem(entry.list, input);
+    before.replaceChildren();
   });
+  input.addEventListener("input", () => suggestItems(entry));
+  input.addEventListener("blur", () => before.replaceChildren());
   entry.tile = addTile(`list:${key}`, panel, {
     name: () => title.textContent,
     summary: () => entry.summary,
@@ -1710,8 +1759,10 @@ const RETRY_MS = [1000, 3000, 10_000, 30_000]; // when the microphone can't be o
 // "ASCA, lägg till fotboll imorgon" can be followed at once by "ASCA, lägg till köttbullar". The answers
 // are read out together when the queue is empty and nobody is in the middle of a new command; only then
 // does it stop listening, so it doesn't hear itself.
-const voice = { recognizer: null, mode: null, busy: false, speaking: false, jobs: [], awaitingUntil: 0, hearingUntil: 0,
-  handsFree: false, needsTap: false, retries: 0 };
+const voice = { recognizer: null, mode: null, busy: false, speaking: 0, jobs: [], awaitingUntil: 0, hearingUntil: 0,
+  handsFree: false, needsTap: false, retries: 0, hushedAt: 0 };
+// What this page can show or do by itself; older pages aren't offered it.
+const CAN = ["tick", "look_up", "timer", "screen"];
 
 function voiceBubble(text, kind = "") {
   const el = $("voice-bubble");
@@ -1791,6 +1842,7 @@ function listen(mode) {
       }
     }
     if (!interim || voice.recognizer !== r) return;
+    if (hushed(interim, mode, false)) { heard = ""; return; }
     heard = interim;
     clearTimeout(voice.timer);
     voice.timer = setTimeout(() => { if (voice.recognizer === r) finish(); }, PAUSE_ENDS_MS);
@@ -1839,9 +1891,25 @@ function listen(mode) {
   if (mode === "once") voiceBubble(t.listening, "listening");
 }
 
+// While a timer rings, "stopp" or "tack" is enough, without the wake word, and as soon as it's heard. The same words
+// come once more when they're final, and then they're not a command.
+const HUSH = /(^|\s)(stopp?a?|tyst|sluta|tack|stäng av)(?=[\s,.!?]|$)/i;
+const HUSH_AGAIN_MS = 5000;
+
+function hushed(said, mode, final) {
+  if (!HUSH.test(said) || !(isRinging() || Date.now() - voice.hushedAt < HUSH_AGAIN_MS)) return false;
+  const wake = wakeAt(said);
+  if (wake && afterWake(said, wake).split(/\s+/).length > 3) return false; // a command that happens to say thanks
+  voice.hushedAt = final ? 0 : Date.now();
+  stopRinging();
+  voiceBubble("");
+  if (mode === "once") { stopListening(); resumeHandsFree(); }
+  return true;
+}
+
 function onHeard(transcript, mode) {
   const said = transcript.trim();
-  if (!said) return;
+  if (!said || hushed(said, mode, true)) return;
   const wake = wakeAt(said);
   if (wake) stirred();
   if (mode === "once") {
@@ -1876,41 +1944,27 @@ function formatKronor(ore) {
   return new Intl.NumberFormat(locale, { style: "currency", currency: "SEK", maximumFractionDigits: 0 }).format(ore / 100);
 }
 
-function describeAction(action) {
-  if (action.type === "undo") return `${t.undone}: ${action.what}`;
-  if (action.type === "list_items") return `${action.items.join(", ")} → ${action.list}`;
-  if (action.type === "day_plan") return `${dayName(action.date)}: ${action.lines.join(", ")}`;
-  if (action.type === "dinner_change") return `${dinnerDay(action.date)}: ${action.title} → ${t.dinner}`;
-  if (action.type === "dinner_show") return `${t.dinner}: ${action.title}`;
-  if (action.type === "event") {
-    const first = parseWhen(action.start, action.allDay);
-    let when = fmt.shortDate.format(first);
-    if (action.allDay && action.end !== action.start) when += `–${fmt.shortDate.format(parseWhen(action.end, true))}`;
-    if (!action.allDay) when += ` ${fmt.time.format(first)}`;
-    return `${action.title} · ${when} → ${action.calendar}`;
-  }
-  const who = splitName(action.paid_by);
-  return `${action.description} ${formatKronor(action.amount)} · ${t.paidBy(who)} → Split`;
-}
+// ---- the card that answers and recipes come up in ----
 
-// ---- weather and answers in a card ----
-
-const ADDING = ["list_items", "event", "expense", "undo", "day_plan", "dinner_change"];
-const WEATHER_SV = [
-  [[0], "klart"], [[1], "mestadels klart"], [[2], "halvklart"], [[3], "mulet"], [[45, 48], "dimma"],
-  [[51, 53, 55, 56, 57], "duggregn"], [[61, 63, 65, 66, 67], "regn"], [[80, 81, 82], "regnskurar"],
-  [[71, 73, 75, 77, 85, 86], "snö"], [[95, 96, 99], "åska"],
-];
-const weatherSv = (code) => (WEATHER_SV.find(([codes]) => codes.includes(code)) || [null, "växlande väder"])[1];
-const round = (value) => Math.round(value);
+const SHEET_MS = 3 * 60_000; // untouched this long, it goes away: it shouldn't hide the dashboard all day
+const GLANCE_MS = 60_000; // something that was read out as well
+const COOKING_MS = 60 * 60_000; // a recipe
+const LONG_ANSWER = 300; // characters; longer than this is probably a recipe, or worth some time anyway
 let sheetTimer;
+let sheetStays = SHEET_MS;
+
+function keepSheet(ms = sheetStays) {
+  sheetStays = ms;
+  clearTimeout(sheetTimer);
+  sheetTimer = setTimeout(closeSheet, ms);
+}
 
 function showSheet(title, ...body) {
   $("vs-title").textContent = title;
-  $("vs-body").replaceChildren(...body);
+  $("vs-body").replaceChildren(...body.filter(Boolean));
+  $("vs-timers").textContent = isTiming() ? `⏱ ${timerSummary()}` : "";
   $("voice-sheet").hidden = false;
-  clearTimeout(sheetTimer);
-  sheetTimer = setTimeout(closeSheet, 3 * 60_000); // don't leave it over the dashboard all day
+  keepSheet(SHEET_MS);
 }
 
 function closeSheet() {
@@ -1918,51 +1972,34 @@ function closeSheet() {
   $("voice-sheet").hidden = true;
 }
 
-async function showAnswer(action) {
-  if (action.type === "answer") {
-    showSheet(action.title || t.voice, h("div", { class: "answer-text" }, action.text));
-    return action.spoken;
-  }
-  if (action.type === "dinner_show") {
-    openDinner(action);
-    return `${svDay(action.date)} blir det ${lowerFirst(action.title)}.`;
-  }
-  if (!state.weather) await loadWeather();
-  const data = state.weather;
-  const tomorrow = action.day === "tomorrow";
-  const day = data && data.days[tomorrow ? 1 : 0];
-  if (!day) return "Jag kan inte se någon väderprognos just nu.";
-  const now = new Date();
-  const hours = data.hours.filter((x) => x.time.startsWith(day.date) && Number(x.time.slice(11, 13)) % 3 === 0
-    && (tomorrow || Number(x.time.slice(11, 13)) > now.getHours()));
-  showSheet(`${tomorrow ? t.tomorrow : t.today} · ${data.place}`,
-    h("div", { class: "sheet-weather" },
-      h("span", { class: "weather-icon" }, tomorrow ? weatherIcon(day.code) : weatherIcon(data.now.code, data.now.isDay)),
-      h("span", { class: "weather-temp" }, degrees(tomorrow ? day.max : data.now.temp)),
-      h("div", { class: "weather-text" },
-        h("div", { class: "weather-label" }, weatherSv(tomorrow ? day.code : data.now.code)),
-        h("div", { class: "weather-range" }, `↑${degrees(day.max)} ↓${degrees(day.min)}`),
-        h("div", { class: "weather-extra" }, `☔ ${day.rainChance ?? 0}%  💨 ${round(day.wind ?? 0)} m/s`))),
-    hours.length > 0 && h("div", { class: "sheet-hours" }, hours.map((x) => h("div", { class: "weather-hour" },
-      h("div", { class: "h" }, x.time.slice(11, 13)),
-      h("div", { class: "i" }, weatherIcon(x.code, x.isDay)),
-      h("div", {}, degrees(x.temp))))));
-  const parts = tomorrow
-    ? [`Imorgon i ${data.place} blir det ${weatherSv(day.code)}, mellan ${round(day.min)} och ${round(day.max)} grader.`]
-    : [`Just nu är det ${round(data.now.temp)} grader och ${weatherSv(data.now.code)} i ${data.place}.`,
-      `Idag blir det som varmast ${round(day.max)} och som kallast ${round(day.min)} grader.`];
-  if ((day.rainChance ?? 0) >= 30) parts.push(`Det är ${day.rainChance} procents risk för regn.`);
-  if ((day.wind ?? 0) >= 10) parts.push(`Det blåser upp till ${round(day.wind)} meter per sekund.`);
-  return parts.join(" ");
+// A time in a recipe was tapped.
+function timerTapped(undo, seconds, label) {
+  toast(join(" · ", `⏱ ${timerLength(seconds)}`, label), { label: t.undo, run: undo });
 }
 
-// ---- the spoken answer, always in Swedish ----
+function openTimers() {
+  showSheet(t.timer, ...timerChoices(closeSheet, t.timerNote(voice.on && state.config.assistant.name)));
+}
+
+// ---- Swedish, for what's read out ----
 
 const SV_DAY = new Intl.DateTimeFormat("sv-SE", { day: "numeric", month: "long" });
-const SV_TIME = new Intl.DateTimeFormat("sv-SE", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const SV_WEEKDAY = new Intl.DateTimeFormat("sv-SE", { weekday: "long" });
+const SV_TILES = { calendar: "kalendern", plan: "vem gör vad", dinner: "middagen", trips: "resorna", countdown: "nedräkningen",
+  accounts: "poängen och saldona", spotify: "Spotify" }; // the lists are called what they're called
+const SV_WORK = { home: "jobbar hemma", office: "är på kontoret", off: "är ledig" };
+const WEATHER_SV = [
+  [[0], "klart"], [[1], "mestadels klart"], [[2], "halvklart"], [[3], "mulet"], [[45, 48], "dimma"],
+  [[51, 53, 55, 56, 57], "duggregn"], [[61, 63, 65, 66, 67], "regn"], [[80, 81, 82], "regnskurar"],
+  [[71, 73, 75, 77, 85, 86], "snö"], [[95, 96, 99], "åska"],
+];
+const weatherSv = (code) => (WEATHER_SV.find(([codes]) => codes.includes(code)) || [null, "växlande väder"])[1];
+const round = (value) => Math.round(value);
+const lowerFirst = (text) => text.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase()); // but not "SL-kort"
+const dayName = (date) => { const name = dinnerDay(date); return name === t.tonight ? t.today : name; };
 
-function svList(words) {
-  return words.length > 1 ? `${words.slice(0, -1).join(", ")} och ${words[words.length - 1]}` : words[0];
+function svList(words, and = "och") {
+  return words.length > 1 ? `${words.slice(0, -1).join(", ")} ${and} ${words[words.length - 1]}` : words[0];
 }
 
 function svKronor(ore) {
@@ -1970,40 +2007,278 @@ function svKronor(ore) {
   return `${new Intl.NumberFormat("sv-SE").format(kr)} kronor`;
 }
 
-const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
-const dayName = (date) => { const name = dinnerDay(date); return name === t.tonight ? t.today : name; };
-
 function svDay(date, tonight = "Ikväll") {
   const day = parseWhen(date, true);
-  const days = Math.round((day - startOfDay(new Date())) / 86_400_000);
+  const days = daysFromToday(day);
   if (days === 0) return tonight;
   if (days === 1) return "Imorgon";
-  return days < 7 ? `På ${new Intl.DateTimeFormat("sv-SE", { weekday: "long" }).format(day)}` : `Den ${SV_DAY.format(day)}`;
+  return days > 1 && days < 7 ? `På ${SV_WEEKDAY.format(day)}` : `Den ${SV_DAY.format(day)}`;
 }
 
-function spokenAnswer(action) {
-  if (action.type === "day_plan") return `${svDay(action.date, "Idag")}: ${svList(action.lines)}.`;
-  if (action.type === "dinner_change") return `${svDay(action.date)} blir det ${lowerFirst(action.title)}.`;
-  if (action.type === "undo") return action.what ? `Okej, jag har ångrat ${action.what}.` : "Okej, det är ångrat.";
-  if (action.type === "list_items") {
-    const verb = action.items.length > 1 ? "är tillagda" : "är tillagt";
-    return `${svList(action.items)} ${verb} i ${action.list}.`;
-  }
-  if (action.type === "event") {
-    const start = parseWhen(action.start, action.allDay);
-    let when = `den ${SV_DAY.format(start)}`;
-    if (action.allDay && action.end !== action.start) {
-      const end = parseWhen(action.end, true);
-      when = start.getMonth() === end.getMonth()
-        ? `den ${start.getDate()} till ${SV_DAY.format(end)}`
-        : `den ${SV_DAY.format(start)} till ${SV_DAY.format(end)}`;
-    }
-    if (!action.allDay) when += ` klockan ${SV_TIME.format(start)}`;
-    return `${action.title} är inlagt ${when} i kalendern ${action.calendar}.`;
-  }
-  const who = splitName(action.paid_by);
-  return `${action.description} på ${svKronor(action.amount)}, betalt av ${who}, är tillagt i Split.`;
+const svTime = (d) => `klockan ${d.getHours()}${d.getMinutes() ? `:${pad(d.getMinutes())}` : ""}`; // "klockan 8:30", "klockan 19"
+
+function svLength(seconds) {
+  const s = Math.round(seconds);
+  const [hours, minutes, rest] = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60];
+  return svList([hours && (hours === 1 ? "en timme" : `${hours} timmar`), minutes && (minutes === 1 ? "en minut" : `${minutes} minuter`),
+    (rest || !s) && `${rest} sekunder`].filter(Boolean));
 }
+
+// ---- what each kind of command says ----
+// text: a line for the screen and the log (which doesn't have what was looked up). Then what's read out, always in
+// Swedish: from say; from show, which puts it in a card too (or finds { nothing } to show); or from run, for what this
+// page does by itself, which returns { say, undo } or { failed }. changes: answered with "Visst!".
+
+const yes = () => true;
+const join = (between, ...parts) => parts.filter(Boolean).join(between);
+const isNew = ({ items, there = [] }) => items.filter((item) => !there.includes(item));
+const READ_ITEMS = 8; // more than this are only counted
+const READ_EVENTS = 5;
+
+const ACTIONS = {
+  list_items: {
+    changes: (a) => isNew(a).length > 0,
+    text: (a) => join(" · ", isNew(a).length > 0 && `${isNew(a).join(", ")} → ${a.list}`,
+      isNew(a).length < a.items.length && t.alreadyOn(a.there.join(", "), a.list)),
+    say: (a) => {
+      const added = isNew(a);
+      const there = a.there || [];
+      return join(" ", added.length > 0 && `${svList(added)} är ${added.length > 1 ? "tillagda" : "tillagt"} i ${a.list}.`,
+        there.length > 0 && `${svList(there)} finns redan ${added.length ? "där" : `på ${a.list}`}.`);
+    },
+  },
+  list_ticked: {
+    changes: yes,
+    text: ({ items, list, missing = [] }) => join(" · ", `✓ ${items.join(", ")}`, list, missing.length > 0 && t.notOnList(missing.join(", "))),
+    say: ({ items, missing = [] }) => `Jag har bockat av ${svList(items.map(lowerFirst))}.${
+      missing.length ? ` Jag hittar inte ${svList(missing.map(lowerFirst))}.` : ""}`,
+  },
+  list_read: { text: ({ list }) => t.looked(list), show: showItems },
+  day: {
+    text: ({ date, days }) => join(" ", `${t.calendar}:`, dayName(date), days > 1 && `– ${dayName(isoDay(addDays(parseWhen(date, true), days - 1)))}`),
+    show: showDays,
+  },
+  find_event: { text: ({ search }) => `${t.calendar}: ${search}`, show: showFound },
+  weather: { text: ({ date }) => join(": ", t.weatherShown, date && dayName(date)), show: showForecast },
+  answer: {
+    text: ({ title }) => `${t.answered}: ${title}`,
+    show: ({ title, text, spoken }) => {
+      showSheet(title || t.voice, h("div", { class: "answer-text" }, withTimers(text, timerTapped)));
+      keepSheet(text.length > LONG_ANSWER ? COOKING_MS : GLANCE_MS);
+      return spoken;
+    },
+  },
+  dinner_show: {
+    text: ({ title }) => `${t.dinner}: ${title}`,
+    show: (dish) => { openDinner(dish); return `${svDay(dish.date)} blir det ${lowerFirst(dish.title)}.`; },
+  },
+  dinner_change: {
+    changes: yes,
+    text: ({ date, title }) => `${dinnerDay(date)}: ${title} → ${t.dinner}`,
+    say: ({ date, title }) => `${svDay(date)} blir det ${lowerFirst(title)}.`,
+  },
+  day_plan: {
+    changes: yes,
+    text: ({ date, lines }) => `${dayName(date)}: ${lines.join(", ")}`,
+    say: ({ date, lines }) => `${svDay(date, "Idag")}: ${svList(lines)}.`,
+  },
+  event: {
+    changes: yes,
+    text: ({ title, allDay, start, end, calendar }) => {
+      const first = parseWhen(start, allDay);
+      let when = fmt.shortDate.format(first);
+      if (allDay && end !== start) when += `–${fmt.shortDate.format(parseWhen(end, true))}`;
+      if (!allDay) when += ` ${fmt.time.format(first)}`;
+      return `${title} · ${when} → ${calendar}`;
+    },
+    say: ({ title, allDay, start, end, calendar }) => {
+      const first = parseWhen(start, allDay);
+      let when = `den ${SV_DAY.format(first)}`;
+      if (allDay && end !== start) {
+        const last = parseWhen(end, true);
+        when = `den ${first.getMonth() === last.getMonth() ? first.getDate() : SV_DAY.format(first)} till ${SV_DAY.format(last)}`;
+      }
+      if (!allDay) when += ` ${svTime(first)}`;
+      return `${title} är inlagt ${when} i kalendern ${calendar}.`;
+    },
+  },
+  expense: {
+    changes: yes,
+    text: ({ description, amount, paid_by: who }) => `${description} ${formatKronor(amount)} · ${t.paidBy(splitName(who))} → Split`,
+    say: ({ description, amount, paid_by: who }) => `${description} på ${svKronor(amount)}, betalt av ${splitName(who)}, är tillagt i Split.`,
+  },
+  timer: {
+    changes: ({ action }) => action !== "check",
+    text: ({ action, seconds, label }) => join(" · ", `⏱ ${action === "start" ? timerLength(seconds)
+      : action === "add" ? `+${timerLength(seconds)}` : t.timerDid[action]}`, label && cap(label)),
+    run: timerByVoice,
+  },
+  screen: {
+    changes: yes,
+    text: ({ tile, action, days }) => `${tileName(tile) || t.arrange}: ${days ? `${days} ${t.cdUnits[0]}` : t.tileDid[action]}`,
+    run: arrangeByVoice,
+  },
+  undo: {
+    text: ({ what }) => join(": ", t.undone, what),
+    run: ({ entry, what, on_page: here }) => {
+      if (here && !undoHere(entry) && !what) return { failed: "Det går inte att ångra längre." };
+      return { say: what ? `Okej, jag har ångrat ${what}.` : "Okej, det är ångrat." };
+    },
+  },
+};
+
+const describeAction = (action) => (ACTIONS[action.type] ? ACTIONS[action.type].text(action) : "");
+
+function showItems({ list, items }) {
+  if (!items.length) return { nothing: `Inget står på ${list}.` };
+  showSheet(list, h("ul", { class: "sheet-list" }, items.map((text) => h("li", {}, text))));
+  keepSheet(GLANCE_MS);
+  const rest = items.length > READ_ITEMS + 1 ? items.length - READ_ITEMS : 0; // "and one more" might as well be read out
+  const read = rest ? `${items.slice(0, READ_ITEMS).join(", ")} och ${rest} till` : svList(items);
+  return `Det står ${items.length === 1 ? "en sak" : `${items.length} saker`} på ${list}: ${read}.`;
+}
+
+const eventColor = (calendars) => (event) => (calendars.find((c) => c.id === event.calendar) || { color: "#8e8e93" }).color;
+
+// What's planned one or more days: events, who drops off and picks up, dinner.
+function showDays({ date, days, calendars, events, plan, dinners }) {
+  const now = new Date();
+  const all = dated(events);
+  const spoken = [];
+  const cards = Array.from({ length: days }, (_, n) => {
+    const dayStart = addDays(parseWhen(date, true), n);
+    const dayEnd = addDays(dayStart, 1);
+    const iso = isoDay(dayStart);
+    const planned = plan.find((d) => d.date === iso);
+    const day = { i: daysFromToday(dayStart), dayStart, dayEnd, events: eventsOn(all, dayStart, dayEnd) };
+    spoken.push(sayDay(iso, day.events.filter((e) => e.e > now || dayEnd <= now), planned, dinners[iso], days === 1));
+    const notes = [...(planned ? planLines(planned) : []), dinners[iso] && `🍽 ${dinners[iso]}`].filter(Boolean);
+    return h("div", {}, agendaDay(day, now, eventColor(calendars)), notes.length > 0 && h("div", { class: "day-notes" }, notes.map((note) => h("span", {}, note))));
+  });
+  showSheet(t.calendar, h("div", { class: "sheet-days" }, cards));
+  keepSheet(GLANCE_MS);
+  return spoken.join(" ");
+}
+
+// "Alex lämnar, Sam hämtar och jobbar hemma"
+function svPlan(day) {
+  const people = state.config.plan || {};
+  const does = new Map();
+  const add = (id, what) => does.set(people[id] || "ingen", [...(does.get(people[id] || "ingen") || []), what]);
+  if (day.drop) add(day.drop, "lämnar");
+  if (day.pickup) add(day.pickup, "hämtar");
+  for (const [id, place] of Object.entries(day.work)) if (people[id]) add(id, SV_WORK[place]);
+  return [...does].map(([who, what]) => `${who} ${svList(what)}`).join(", ");
+}
+
+function sayDay(iso, events, planned, dinner, alone) {
+  const name = svDay(iso, "Idag");
+  const said = [];
+  const who = planned ? svPlan(planned) : "";
+  if (who) said.push(`${name}: ${who}.`);
+  else if (alone && planned && !planned.free && daysFromToday(parseWhen(iso, true)) >= 0) said.push(`${name} är ingen vald att lämna eller hämta.`);
+  const again = said.length > 0; // the day has been said
+  const what = events.slice(0, READ_EVENTS).map((e) => `${e.title || "något utan namn"}${e.whole || e.s < parseWhen(iso, true) ? "" : ` ${svTime(e.s)}`}`);
+  if (events.length > READ_EVENTS) what.push(`${events.length - READ_EVENTS} till`);
+  if (what.length) said.push(`${again ? "I kalendern står" : `${name}:`} ${svList(what)}.`);
+  else said.push(again ? "Inget står i kalendern." : `${name} är inget inplanerat.`);
+  if (dinner) said.push(`Till middag blir det ${lowerFirst(dinner)}.`);
+  return said.join(" ");
+}
+
+// "När är tandläkaren?"
+function showFound({ search, calendars, events }) {
+  if (!events.length) return { nothing: `Jag hittar inget om ${lowerFirst(search)} i kalendern det närmaste året.` };
+  const now = new Date();
+  const found = dated(events);
+  showSheet(cap(search), h("div", { class: "sheet-days" }, found.map((event) => {
+    const dayStart = startOfDay(event.s < now ? now : event.s);
+    return agendaDay({ i: daysFromToday(dayStart), dayStart, dayEnd: addDays(dayStart, 1), events: [event] }, now, eventColor(calendars));
+  })));
+  keepSheet(GLANCE_MS);
+  return found.slice(0, 2).map(sayWhen).join(" ");
+}
+
+function sayWhen({ title, allDay, s, e }) {
+  const name = (day) => {
+    const days = daysFromToday(day);
+    return days === 0 ? "idag" : days === 1 ? "imorgon" : `${days < 7 ? "på " : ""}${SV_WEEKDAY.format(day)} den ${SV_DAY.format(day)}`;
+  };
+  const last = allDay ? addDays(e, -1) : e;
+  const until = startOfDay(last) > startOfDay(s) && (allDay || last - s > 86_400_000) ? ` till ${name(last).replace(/^på /, "")}` : "";
+  if (s <= new Date() && daysFromToday(s) < 0) return `${title} pågår${until}.`;
+  return `${title} är ${name(s)}${allDay ? "" : ` ${svTime(s)}`}${until}.`;
+}
+
+async function showForecast({ date }) {
+  if (!state.weather) await loadWeather();
+  const data = state.weather;
+  if (!data) return { nothing: "Jag kan inte se någon väderprognos just nu." };
+  const day = forecastFor(date);
+  if (!day) return { nothing: `Prognosen räcker bara till på ${SV_WEEKDAY.format(parseWhen(data.days.at(-1).date, true))}.` };
+  const today = daysFromToday(parseWhen(date, true)) === 0;
+  const now = new Date();
+  const hours = data.hours.filter((x) => x.time.startsWith(date) && Number(x.time.slice(11, 13)) % 3 === 0
+    && (!today || Number(x.time.slice(11, 13)) > now.getHours()));
+  showSheet(`${dayName(date)} · ${data.place}`,
+    h("div", { class: "sheet-weather" },
+      h("span", { class: "weather-icon" }, today ? weatherIcon(data.now.code, data.now.isDay) : weatherIcon(day.code)),
+      h("span", { class: "weather-temp" }, degrees(today ? data.now.temp : day.max)),
+      h("div", { class: "weather-text" },
+        h("div", { class: "weather-label" }, weatherSv(today ? data.now.code : day.code)),
+        h("div", { class: "weather-range" }, `↑${degrees(day.max)} ↓${degrees(day.min)}`),
+        h("div", { class: "weather-extra" }, `☔ ${day.rainChance ?? 0}%  💨 ${round(day.wind ?? 0)} m/s`))),
+    hours.length > 0 && h("div", { class: "sheet-hours" }, hours.map((x) => h("div", { class: "weather-hour" },
+      h("div", { class: "h" }, x.time.slice(11, 13)),
+      h("div", { class: "i" }, weatherIcon(x.code, x.isDay)),
+      h("div", {}, degrees(x.temp))))));
+  keepSheet(GLANCE_MS);
+  const parts = today
+    ? [`Just nu är det ${round(data.now.temp)} grader och ${weatherSv(data.now.code)} i ${data.place}.`,
+      `Idag blir det som varmast ${round(day.max)} och som kallast ${round(day.min)} grader.`]
+    : [`${svDay(date)} i ${data.place} blir det ${weatherSv(day.code)}, mellan ${round(day.min)} och ${round(day.max)} grader.`];
+  if ((day.rainChance ?? 0) >= 30) parts.push(`Det är ${day.rainChance} procents risk för regn.`);
+  if ((day.wind ?? 0) >= 10) parts.push(`Det blåser upp till ${round(day.wind)} meter per sekund.`);
+  return parts.join(" ");
+}
+
+function timerByVoice({ action, seconds, label }, heardAt) {
+  const which = () => (runningTimers().length > 1
+    ? `Vilken timer menar du: ${svList(runningTimers().map((timer) => timer.label || `den på ${svLength(timer.of)}`), "eller")}?`
+    : "Ingen timer är igång.");
+  if (action === "start") {
+    return { undo: startTimer(seconds, cap(label), heardAt), say: `Timer på ${svLength(seconds)}${label ? ` för ${lowerFirst(label)}` : ""}.` };
+  }
+  if (action === "add") {
+    const timer = addToTimer(seconds, label);
+    return timer ? { undo: timer.undo, say: `${cap(svLength(seconds))} till.` } : { failed: which() };
+  }
+  if (action === "stop") {
+    const stopped = stopTimers(label);
+    return stopped ? { undo: stopped.undo, say: stopped.count > 1 ? "Timrarna är stoppade." : "Timern är stoppad." } : { failed: which() };
+  }
+  const running = runningTimers();
+  if (!running.length) return { failed: which() };
+  const roughly = (s) => svLength(s > 600 ? 60 * Math.round(s / 60) : s);
+  return { say: running.map((timer) => `${timer.label ? `${timer.label}: ` : "Det är "}${roughly(timer.seconds)} kvar.`).join(" ") };
+}
+
+function arrangeByVoice({ tile, action, days }) {
+  if (!tileName(tile)) return { failed: "Den rutan finns inte på skärmen." };
+  const name = SV_TILES[tile] || tileName(tile);
+  if (days && days < CALENDAR_DAYS && state.view === "week") setView("agenda");
+  const before = agendaDays();
+  const undoTile = tileCommand(tile, action);
+  if (days) setAgendaDays(days);
+  return {
+    undo: () => { undoTile(); if (days) setAgendaDays(before); },
+    say: days ? `Kalendern visar ${days === 1 ? "en dag" : `${days} dagar`}.`
+      : action === "hide" ? `Jag har gömt ${name}. Säg visa ${name}, så kommer rutan tillbaka.`
+      : action === "fold" ? `Jag har minimerat ${name}.` : `Här är ${name}.`,
+  };
+}
+
+// ---- reading out ----
 
 function swedishVoice() {
   const voices = speechSynthesis.getVoices();
@@ -2035,13 +2310,26 @@ function say(text) {
   });
 }
 
+// It doesn't listen while it speaks, so it doesn't hear itself.
+async function speak(text) {
+  voice.speaking++;
+  stopListening();
+  try {
+    await say(text);
+    await sleep(200);
+  } finally {
+    voice.speaking--;
+    resumeHandsFree();
+  }
+}
+
 function runCommand(text) {
   voice.awaitingUntil = 0;
   voice.hearingUntil = 0;
   stopListening(); // starts afresh below, so the same words aren't heard twice
   if (text) {
     voiceBubble("");
-    voice.jobs.push({ text, state: "waiting" });
+    voice.jobs.push({ text, state: "waiting", at: Date.now() });
     renderJobs();
     runJobs();
   } else {
@@ -2068,20 +2356,13 @@ async function runJobs() {
       } else if (beingSpokenTo()) {
         await sleep(200);
       } else {
-        const added = spoken.some((line) => line.added);
-        const text = [added && "Visst!", ...spoken.map((line) => line.text)].filter(Boolean).join(" ");
+        const text = join(" ", spoken.some((line) => line.changed) && "Visst!", ...spoken.map((line) => line.text));
         spoken = [];
-        voice.speaking = true;
-        stopListening();
-        await say(text);
-        await sleep(200);
-        voice.speaking = false;
-        resumeHandsFree();
+        await speak(text);
       }
     }
   } finally {
     voice.busy = false;
-    voice.speaking = false;
     resumeHandsFree();
   }
 }
@@ -2091,29 +2372,41 @@ async function runJob(job) {
   job.state = "working";
   renderJobs();
   const spoken = [];
+  let glances = 0; // answers that are in a card, so the line has less to say
   try {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const result = await api("/api/assistant", { method: "POST", body: JSON.stringify({ text: job.text, timezone }), timeout: 60_000 });
-    const added = result.done.filter((a) => ADDING.includes(a.type));
-    const shown = result.done.filter((a) => !ADDING.includes(a.type));
+    const result = await api("/api/assistant", { method: "POST", body: JSON.stringify({ text: job.text, timezone, can: CAN }), timeout: 60_000 });
+    const lines = [];
+    const failed = [...result.failed];
+    const undos = [];
+    for (const action of result.done) {
+      const kind = ACTIONS[action.type];
+      if (!kind) continue;
+      const here = kind.run ? kind.run(action, job.at) : {};
+      if (here.failed) { failed.push(here.failed); continue; }
+      if (here.undo) undos.push(here.undo);
+      const said = here.say || (kind.show ? await kind.show(action) : kind.say(action));
+      lines.push(said.nothing || kind.text(action));
+      glances += !!kind.show && !said.nothing;
+      spoken.push({ text: said.nothing || said, changed: !!kind.changes && kind.changes(action) });
+    }
+    if (undos.length) undosHere.set(result.log_id, undos);
     // A long text reply is an answer the model forgot to put in a card; show it as one.
     const replyInCard = !result.done.length && (result.reply || "").length > 120;
-    if (replyInCard) showSheet(t.answered, h("div", { class: "answer-text" }, result.reply));
-    job.result = [...added.map(describeAction), ...result.failed, result.done.length || replyInCard ? "" : result.reply].filter(Boolean).join(" · ");
-    job.state = result.failed.length || !result.done.length ? "unclear" : "done";
-    if (result.undoable) job.undo = () => undoVoice(result.log_id);
+    if (replyInCard) showSheet(t.answered, h("div", { class: "answer-text" }, withTimers(result.reply, timerTapped)));
+    job.result = join(" · ", ...lines, ...failed, !result.done.length && !replyInCard && result.reply);
+    job.state = failed.length || !result.done.length ? "unclear" : "done";
+    if (result.undoable && lines.length) job.undo = () => undoVoice(result.log_id);
     refreshTouched(result.touched || []);
-    spoken.push(...added.map((a) => ({ text: spokenAnswer(a), added: a.type !== "undo" })));
-    for (const action of shown) spoken.push({ text: await showAnswer(action) });
-    spoken.push(...result.failed.map((text) => ({ text })));
-    if (!result.done.length && !result.failed.length) spoken.push({ text: result.reply || "Jag förstod inte riktigt." });
+    spoken.push(...failed.map((text) => ({ text })));
+    if (!result.done.length && !failed.length) spoken.push({ text: result.reply || "Jag förstod inte riktigt." });
   } catch (err) {
     job.state = "unclear";
     job.result = err.message || t.saveFailed;
     spoken.push({ text: "Det gick inte. Försök igen." });
   }
   renderJobs();
-  setTimeout(() => dropJob(job), job.state === "done" ? 10_000 : 14_000);
+  setTimeout(() => dropJob(job), job.state !== "done" ? 14_000 : glances === spoken.length ? 4000 : 10_000);
   return spoken;
 }
 
@@ -2140,10 +2433,20 @@ function refreshTouched(touched) {
   if (touched.includes("dinner_change")) loadDinners();
 }
 
+// Timers and tiles are undone by the page that did it, for as long as it hasn't been reloaded.
+const undosHere = new Map(); // id in the log -> how to undo what this page did
+
+function undoHere(logId) {
+  const undos = undosHere.get(logId);
+  undosHere.delete(logId);
+  for (const undo of (undos || []).reverse()) undo();
+  return !!undos;
+}
+
 async function undoVoice(logId) {
   try {
-    await api(`/api/voice/log/${encodeURIComponent(logId)}/undo`, { method: "POST" });
-    toast(t.removed);
+    const { what, on_page: here } = await api(`/api/voice/log/${encodeURIComponent(logId)}/undo`, { method: "POST" });
+    toast(here && !undoHere(logId) && !what ? t.tooLate : t.undone);
   } catch (err) {
     toast(err.message || t.saveFailed);
   }
@@ -2165,11 +2468,7 @@ async function showVoiceLog() {
     const at = new Date(iso);
     return at.toDateString() === today ? fmt.time.format(at) : `${fmt.shortDate.format(at)} ${fmt.time.format(at)}`;
   };
-  const outcome = (entry) => {
-    const lines = entry.done.map((a) => (a.type === "answer" ? `${t.answered}: ${a.title}`
-      : a.type === "weather" ? `${t.weatherShown}` : describeAction(a)));
-    return [...lines, ...entry.failed, entry.done.length ? "" : entry.reply].filter(Boolean).join(" · ") || "–";
-  };
+  const outcome = (entry) => join(" · ", ...entry.done.map(describeAction), ...entry.failed, !entry.done.length && entry.reply) || "–";
   const row = (entry) => h("li", { class: `log-entry${entry.undone ? " undone" : ""}` },
     h("div", { class: "log-when" }, when(entry.at)),
     h("div", { class: "log-main" },
@@ -2200,6 +2499,7 @@ function setUpVoice() {
   $("hands-free").setAttribute("aria-label", t.handsFree(name));
   $("voice-log").addEventListener("click", showVoiceLog);
   $("voice").hidden = false;
+  voice.on = true;
   $("mic").addEventListener("click", () => {
     unlockSpeech();
     if (voice.speaking) speechSynthesis.cancel(); // it was reading something out: listen instead
@@ -2234,6 +2534,21 @@ function setUpVoice() {
     if (document.visibilityState === "visible") resumeHandsFree();
     else stopListening();
   });
+}
+
+// ---------- timers (timers.js) ----------
+
+function placeTimers() {
+  setUpTimers({
+    panel: $("timers-panel"), words: () => t, changed: arrangeSoon, rings: stirred,
+    talking: () => voice.speaking > 0 || beingSpokenTo(),
+    announce: async (names) => { if (!voice.busy) await speak(names.length ? `${svList(names)}: tiden är ute.` : "Tiden är ute."); },
+    quiet: () => { if (voice.speaking && !voice.busy) speechSynthesis.cancel(); },
+  });
+  addTile("timers", $("timers-panel"), { name: () => t.timer, summary: timerSummary, order: 0.5, onTop: true,
+    home: (columns, medium) => (medium ? null : Math.min(1, columns - 1)) });
+  $("timer").addEventListener("click", openTimers);
+  $("clock").addEventListener("click", openTimers);
 }
 
 // ---------- how the tiles are arranged (layout.js) ----------
@@ -2311,7 +2626,7 @@ function reloadWhenIdle() {
   // Safari may want a tap before it listens again after a reload, so with hands-free on, wait for the night.
   const hour = new Date().getHours();
   const listeningWait = voice.handsFree && !(hour >= 3 && hour < 5);
-  const busy = typing || recent || talking || listeningWait || state.dragging || isArranging()
+  const busy = typing || recent || talking || listeningWait || state.dragging || isArranging() || isTiming()
     || !$("unlock").hidden || document.querySelector(".overlay:not([hidden])");
   if (busy) { clearTimeout(state.reloadTimer); state.reloadTimer = setTimeout(reloadWhenIdle, 60_000); return; }
   location.reload();
@@ -2394,8 +2709,10 @@ async function init() {
   state.view = savedView();
   placeTiles();
   setUpVoice();
+  placeTimers();
   $("vs-close").addEventListener("click", () => { closeSheet(); if ("speechSynthesis" in window) speechSynthesis.cancel(); });
   $("voice-sheet").addEventListener("click", (event) => { if (event.target === $("voice-sheet")) closeSheet(); });
+  $("voice-sheet").addEventListener("pointerdown", () => keepSheet());
   $("plan-more").addEventListener("click", openPlan);
   if (state.config.financesUrl) {
     $("finances-link").href = state.config.financesUrl;
@@ -2413,10 +2730,6 @@ async function init() {
     $("refresh").classList.add("spinning");
     try { await api("/api/refresh", { method: "POST" }); } catch { /* reload anyway */ }
     location.reload(); // fresh data, and the newest version of the dashboard
-  });
-  $("clock").addEventListener("click", async () => {
-    try { await api("/api/refresh", { method: "POST" }); } catch { /* status shows it */ }
-    loadAll();
   });
   document.addEventListener("pointerdown", () => { state.lastTouch = Date.now(); keepAwake(); }, { passive: true });
   document.addEventListener("click", () => {

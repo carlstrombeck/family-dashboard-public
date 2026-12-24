@@ -4,7 +4,8 @@ Claude reads the sentence and answers with tool calls; this module only turns th
 plain actions. main.py carries them out with the same code the dashboard's own buttons use.
 
 Only the sentence, today's date and the names of the family's lists and calendars go to the
-Anthropic API. List contents, events and money never do.
+Anthropic API. List contents, events and money never do: what a command looks up is found on this
+server and goes straight to the screen.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -26,6 +27,7 @@ MAX_TEXT = 500
 MAX_ITEMS = 20
 MAX_ANSWER = 4000
 CATEGORIES = ("food", "home", "kids", "travel", "other")
+OFFERS = frozenset({"weather", "day_plan", "dinner", "tick", "look_up", "timer", "screen"})
 WEEKDAYS_SV = ("måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag")
 
 SYSTEM = """You are NAME, the voice of a family's kitchen dashboard. You turn one spoken command
@@ -39,15 +41,15 @@ word "NAME"HEARD_AS may still be at the start; ignore it.
   best matches what was said ("inköpslistan", "handla" and "shopping" mean the shopping list;
   "todo", "att göra" and "uppgifter" the to-do list). Split "mjölk och bröd" into two items.
   Write items the way a person would type them: short, capitalised, spelling fixed.
-- Adding something to the calendar: add_event. Resolve relative dates ("på fredag", "imorgon",
+TICK_RULES- Adding something to the calendar: add_event. Resolve relative dates ("på fredag", "imorgon",
   "nästa vecka") from today's date. "3-4 november" is an all-day event over both days. A date
   without a year means the next time that date comes. A day followed by two numbers ("fredag 22
   till 01", "imorgon 17-18") is a start and an end time. Without a time, make it all-day. If no
   calendar is named, use the first one listed.
-SPLIT_RULESPLAN_RULES- Taking back the last command ("nej, det blev fel", "ta bort det jag nyss la till"): undo_last.
-- Asking about the weather ("hur är vädret idag", "blir det regn imorgon", "behöver jag jacka"):
-  show_weather for today or tomorrow. Only those two days are known; for other days, use
-  answer_question to say so.
+SPLIT_RULESPLAN_RULESLOOK_UP_RULESTIMER_RULESSCREEN_RULES- Taking back the last command ("nej, det blev fel", "ta bort det jag nyss la till"): undo_last.
+- Asking about the weather ("hur är vädret idag", "blir det regn på lördag", "behöver jag jacka"):
+  show_weather. Only today and the week ahead are known; for later days, use answer_question to
+  say so.
 - Any other question or request for help (a recipe, how long to boil an egg, a word in English, a
   fact): always answer_question, never plain text. Answer in Swedish (English only if asked in
   English) and as briefly as possible: it is read at a glance on a kitchen screen. A fact is one
@@ -81,133 +83,102 @@ def _by_name(entries: list[dict], key: str) -> dict[str, dict]:
     return named
 
 
-def _tools(lists: list[dict], calendars: list[dict], weather: bool, people: dict[str, str],
-           day_plan: bool = False, dinners: bool = False) -> list[dict]:
+# The tiles on the screen by what people call them -> their ids (public/app.js). The lists have theirs too.
+SCREEN_TILES = {"kalender": "calendar", "vem gör vad": "plan", "middag": "dinner", "resor": "trips",
+                "nedräkning": "countdown", "poäng och saldon": "accounts", "Spotify": "spotify"}
+
+
+def _screen_tiles(lists: list[dict]) -> dict[str, str]:
+    shown = dict(SCREEN_TILES)
+    for name, lst in _by_name(lists, "title").items():
+        taken = name.casefold() in {n.casefold() for n in shown}
+        shown[f"{name} (lista)" if taken else name] = f"list:{lst['id']}"
+    return shown
+
+
+def _tool(name: str, description: str, /, **properties: dict) -> dict:
+    return {"name": name, "description": description, "strict": True, "input_schema": {
+        "type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}}
+
+
+def _text(description: str = "") -> dict:
+    return {"type": "string", "description": description} if description else {"type": "string"}
+
+
+def _or_null(kind: str, description: str = "") -> dict:
+    return {"type": [kind, "null"], "description": description} if description else {"type": [kind, "null"]}
+
+
+def _one_of(options, description: str = "") -> dict:
+    return {"type": "string", "enum": list(options), **({"description": description} if description else {})}
+
+
+def _several(items: dict) -> dict:
+    return {"type": "array", "items": items}
+
+
+def _tools(lists: list[dict], calendars: list[dict], people: dict[str, str], offers: Collection[str]) -> list[dict]:
     tools = []
-    if day_plan and people:
-        who = {"type": ["string", "null"], "enum": [*people, "none", None]}
-        tools.append({
-            "name": "set_day_plan",
-            "description": "Note who drops off or picks up at preschool on a day, and who works from home, at the office or is off.",
-            "strict": True,
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "date": {"type": "string", "description": "YYYY-MM-DD"},
-                    "drop_off": {**who, "description": "null when not mentioned; 'none' when nobody needs to"},
-                    "pick_up": {**who, "description": "null when not mentioned; 'none' when nobody needs to"},
-                    "work": {"type": "array", "items": {
-                        "type": "object",
-                        "properties": {"person": {"type": "string", "enum": list(people)},
-                                       "place": {"type": "string", "enum": list(WORK_SV)}},
-                        "required": ["person", "place"], "additionalProperties": False}},
-                },
-                "required": ["date", "drop_off", "pick_up", "work"],
-                "additionalProperties": False,
-            },
-        })
-    if dinners:
-        tools.append({
-            "name": "dinner",
-            "description": "Show the planned dinner for a day, or change it to another dish.",
-            "strict": True,
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "date": {"type": "string", "description": "YYYY-MM-DD; today unless another day was said"},
-                    "action": {"type": "string", "enum": ["show", "change"]},
-                    "dish": {"type": ["string", "null"], "description": "The dish asked for; null for a new suggestion"},
-                },
-                "required": ["date", "action", "dish"],
-                "additionalProperties": False,
-            },
-        })
+    titles = _by_name(lists, "title")
+    if "day_plan" in offers and people:
+        who = {"type": ["string", "null"], "enum": [*people, "none", None],
+               "description": "null when not mentioned; 'none' when nobody needs to"}
+        work = {"type": "object", "properties": {"person": _one_of(people), "place": _one_of(WORK_SV)},
+                "required": ["person", "place"], "additionalProperties": False}
+        tools.append(_tool(
+            "set_day_plan", "Note who drops off or picks up at preschool on a day, and who works from home, at the office or is off.",
+            date=_text("YYYY-MM-DD"), drop_off=who, pick_up=who, work=_several(work)))
+    if "dinner" in offers:
+        tools.append(_tool(
+            "dinner", "Show the planned dinner for a day, or change it to another dish.",
+            date=_text("YYYY-MM-DD; today unless another day was said"), action=_one_of(["show", "change"]),
+            dish=_or_null("string", "The dish asked for; null for a new suggestion")))
     if lists:
-        tools.append({
-            "name": "add_list_items",
-            "description": "Add one or more items to one of the family's Google Keep lists.",
-            "strict": True,
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "list": {"type": "string", "enum": list(_by_name(lists, "title"))},
-                    "items": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["list", "items"],
-                "additionalProperties": False,
-            },
-        })
+        tools.append(_tool("add_list_items", "Add one or more items to one of the family's Google Keep lists.",
+                           list=_one_of(titles), items=_several({"type": "string"})))
+    if lists and "tick" in offers:
+        tools.append(_tool("tick_list_items", "Tick items off one of the lists: bought, done or no longer needed.",
+                           list=_one_of(titles), items=_several({"type": "string"})))
+    if lists and "look_up" in offers:
+        tools.append(_tool("read_list", "Show and read out what's on one of the lists.", list=_one_of(titles)))
     if calendars:
-        tools.append({
-            "name": "add_event",
-            "description": "Add an event to one of the family's Google calendars.",
-            "strict": True,
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "calendar": {"type": "string", "enum": list(_by_name(calendars, "name"))},
-                    "title": {"type": "string"},
-                    "start_date": {"type": "string", "description": "YYYY-MM-DD"},
-                    "end_date": {"type": ["string", "null"], "description": "YYYY-MM-DD, inclusive; null for one day"},
-                    "start_time": {"type": ["string", "null"], "description": "HH:MM, 24h; null for all-day"},
-                    "end_time": {"type": ["string", "null"], "description": "HH:MM, 24h; null for one hour"},
-                    "location": {"type": ["string", "null"]},
-                },
-                "required": ["calendar", "title", "start_date", "end_date", "start_time", "end_time", "location"],
-                "additionalProperties": False,
-            },
-        })
+        tools.append(_tool(
+            "add_event", "Add an event to one of the family's Google calendars.",
+            calendar=_one_of(_by_name(calendars, "name")), title=_text(), start_date=_text("YYYY-MM-DD"),
+            end_date=_or_null("string", "YYYY-MM-DD, inclusive; null for one day"),
+            start_time=_or_null("string", "HH:MM, 24h; null for all-day"),
+            end_time=_or_null("string", "HH:MM, 24h; null for one hour"), location=_or_null("string")))
+    if "look_up" in offers:
+        tools.append(_tool(
+            "show_day", "Show and read out what's planned: events, who drops off and picks up, and dinner.",
+            date=_text("YYYY-MM-DD, the first day"), days={"type": "integer", "description": "1 for one day, 2 for a weekend, at most 7"}))
+        tools.append(_tool("find_event", "Find when something in the family's calendars is.",
+                           search=_text("What to look for, one or two words in their basic form: 'tandläkare', 'kalas'")))
     if people:
-        tools.append({
-            "name": "add_expense",
-            "description": f"Log a cost one of the two parents paid, in the Split app that shares costs between {' and '.join(people.values())}.",
-            "strict": True,
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "description": {"type": "string", "description": "Short, e.g. 'Elräkning'"},
-                    "amount_kr": {"type": "number"},
-                    "paid_by": {"type": "string", "enum": list(people)},
-                    "date": {"type": "string", "description": "YYYY-MM-DD; today unless another day was said"},
-                    "category": {"type": "string", "enum": list(CATEGORIES)},
-                },
-                "required": ["description", "amount_kr", "paid_by", "date", "category"],
-                "additionalProperties": False,
-            },
-        })
-    if weather:
-        tools.append({
-            "name": "show_weather",
-            "description": "Show the forecast on the screen and read a summary aloud.",
-            "strict": True,
-            "input_schema": {
-                "type": "object",
-                "properties": {"day": {"type": "string", "enum": ["today", "tomorrow"]}},
-                "required": ["day"],
-                "additionalProperties": False,
-            },
-        })
-    tools.append({
-        "name": "undo_last",
-        "description": "Undo the latest voice command that added something (e.g. 'nej, ta bort det').",
-        "strict": True,
-        "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
-    })
-    tools.append({
-        "name": "answer_question",
-        "description": "Answer a question: shown on the screen, with a short version read aloud.",
-        "strict": True,
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string", "description": "A few words, e.g. 'Pannkakor'"},
-                "answer": {"type": "string", "description": "The full answer for the screen; plain text, lists with '-' or '1.'"},
-                "spoken": {"type": "string", "description": "One to three sentences to read aloud"},
-            },
-            "required": ["title", "answer", "spoken"],
-            "additionalProperties": False,
-        },
-    })
+        tools.append(_tool(
+            "add_expense",
+            f"Log a cost one of the two parents paid, in the Split app that shares costs between {' and '.join(people.values())}.",
+            description=_text("Short, e.g. 'Elräkning'"), amount_kr={"type": "number"}, paid_by=_one_of(people),
+            date=_text("YYYY-MM-DD; today unless another day was said"), category=_one_of(CATEGORIES)))
+    if "weather" in offers:
+        tools.append(_tool("show_weather", "Show the forecast for a day on the screen and read a summary aloud.",
+                           date=_text("YYYY-MM-DD, from today to a week ahead")))
+    if "timer" in offers:
+        tools.append(_tool(
+            "timer", "A kitchen timer on the screen: start one, add time to it, stop it, or say how long is left.",
+            action=_one_of(["start", "add", "stop", "check"]), minutes=_or_null("number", "For start and add; 90 seconds is 1.5"),
+            label=_or_null("string", "What it's for in one or two words, e.g. 'Pasta'; 'Alla' to stop every timer; null if not said")))
+    if "screen" in offers:
+        tools.append(_tool(
+            "arrange_screen", "Hide a tile on the screen, fold it to one row, or show it in full again.",
+            tile=_one_of(_screen_tiles(lists)), action=_one_of(["hide", "fold", "show"]),
+            days=_or_null("integer", "For the calendar: how many days to show, 7 for the whole week; otherwise null")))
+    tools.append(_tool("undo_last", "Undo the latest voice command that changed something (e.g. 'nej, ta bort det')."))
+    tools.append(_tool(
+        "answer_question", "Answer a question: shown on the screen, with a short version read aloud.",
+        title=_text("A few words, e.g. 'Pannkakor'"),
+        answer=_text("The full answer for the screen; plain text, lists with '-' or '1.'"),
+        spoken=_text("One to three sentences to read aloud")))
     return tools
 
 
@@ -251,6 +222,36 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
         if lst is None or not items:
             raise ValueError("no list or items")
         return {"type": "list_items", "list_id": lst["id"], "list": lst["title"], "items": items}
+    if name == "tick_list_items":
+        action = _action("add_list_items", data, lists, calendars, zone, today, people)
+        return {**action, "type": "list_ticked"}
+    if name == "read_list":
+        lst = _by_name(lists, "title").get(data.get("list", ""))
+        if lst is None:
+            raise ValueError("no list")
+        return {"type": "list_read", "list_id": lst["id"], "list": lst["title"]}
+    if name == "show_day":
+        first, days = _day(data["date"]), min(max(int(data.get("days") or 1), 1), 7)
+        if not -31 <= (first - today).days <= 366:
+            raise ValueError("date too far away")
+        return {"type": "day", "date": first.isoformat(), "days": days,
+                "start": datetime.combine(first, time(), zone).isoformat(),
+                "end": datetime.combine(first + timedelta(days=days), time(), zone).isoformat()}
+    if name == "find_event":
+        search = " ".join(str(data.get("search", "")).split())[:80]
+        if not search:
+            raise ValueError("nothing to look for")
+        return {"type": "find_event", "search": search, "start": datetime.combine(today, time(), zone).isoformat()}
+    if name == "timer":
+        seconds = round(float(data.get("minutes") or 0) * 60)
+        if data["action"] in ("start", "add") and not 0 < seconds <= 24 * 3600:
+            raise ValueError("no time")
+        return {"type": "timer", "action": data["action"], "seconds": seconds,
+                "label": " ".join(str(data.get("label") or "").split())[:40]}
+    if name == "arrange_screen":
+        tile = _screen_tiles(lists)[data["tile"]]
+        days = data.get("days") if tile == "calendar" else None
+        return {"type": "screen", "tile": tile, "action": data["action"], "days": min(max(int(days), 1), 7) if days else None}
     if name == "add_event":
         cal = _by_name(calendars, "name").get(data.get("calendar", ""))
         title = " ".join(str(data.get("title", "")).split())[:200]
@@ -314,7 +315,10 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
     if name == "undo_last":
         return {"type": "undo"}
     if name == "show_weather":
-        return {"type": "weather", "day": "tomorrow" if data.get("day") == "tomorrow" else "today"}
+        day = _day(data["date"])
+        if day < today:
+            raise ValueError("in the past")
+        return {"type": "weather", "date": day.isoformat()}
     if name == "answer_question":
         answer = str(data.get("answer", "")).strip()[:MAX_ANSWER]
         spoken = " ".join(str(data.get("spoken", "")).split())[:600] or answer[:300]
@@ -326,6 +330,23 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
 
 
 WORK_SV = {"home": "jobbar hemma", "office": "är på kontoret", "off": "är ledig"}
+TICK_RULES = """- Something on a list that's bought, done or not needed any more ("vi har köpt mjölk", "bocka av
+  äggen", "stryk bröd från listan"): tick_list_items.
+"""
+LOOK_UP_RULES = """- What's on a list ("vad står på inköpslistan", "vad ska vi handla"): read_list.
+- What's planned on a day, or who drops off or picks up then ("vad gör vi på lördag", "hur ser
+  morgondagen ut", "vem hämtar idag", "vad händer i helgen"): show_day. "I helgen" is 2 days from
+  Saturday.
+- When something in the calendar is ("när är tandläkaren", "vilken dag är kalaset"): find_event.
+  You can't see the lists or the calendar yourself; these tools read out what's there.
+"""
+TIMER_RULES = """- A timer ("timer 10 minuter", "ställ klockan på en kvart", "säg till om 8 minuter när pastan är
+  klar", "två minuter till", "stoppa timern", "hur lång tid är det kvar"): timer. A reminder at a time
+  of day or on another day is add_event.
+"""
+SCREEN_RULES = """- What the screen itself shows ("göm middagen", "minimera att göra", "ta fram resorna igen", "visa hela
+  veckan i kalendern", "visa fem dagar"): arrange_screen.
+"""
 PLAN_RULES = """- Who drops off or picks up the child at preschool, or who works from home or goes to the office
   ("PAYER lämnar imorgon", "OTHER hämtar på fredag", "PAYER jobbar hemma på tisdag"): set_day_plan,
   never add_event. "Jag" doesn't tell who is speaking: then answer in text, asking who.
@@ -341,7 +362,7 @@ SPLIT_RULES = """- Logging a shared cost ("PAYER betalade…", "lägg till utgif
 """
 
 
-def system_prompt(name: str, aliases: Sequence[str], people: dict[str, str]) -> str:
+def system_prompt(name: str, aliases: Sequence[str], people: dict[str, str], offers: Collection[str]) -> str:
     heard = ", ".join(f'"{a}"' for a in aliases)
     split = plan = ""
     if people:
@@ -349,7 +370,12 @@ def system_prompt(name: str, aliases: Sequence[str], people: dict[str, str]) -> 
         plan = PLAN_RULES.replace("PAYER", first).replace("OTHER", others[0] if others else first)
         names = " or ".join(f"{label} ({pid})" for pid, label in people.items())
         split = SPLIT_RULES.replace("PAYER", next(iter(people.values()))).replace("PEOPLE", names)
-    return (SYSTEM.replace("SPLIT_RULES", split).replace("PLAN_RULES", plan).replace("NAME", name)
+    extra = {"TICK_RULES": ("tick", TICK_RULES), "LOOK_UP_RULES": ("look_up", LOOK_UP_RULES),
+             "TIMER_RULES": ("timer", TIMER_RULES), "SCREEN_RULES": ("screen", SCREEN_RULES)}
+    system = SYSTEM
+    for placeholder, (offer, rules) in extra.items():
+        system = system.replace(placeholder, rules if offer in offers else "")
+    return (system.replace("SPLIT_RULES", split).replace("PLAN_RULES", plan).replace("NAME", name)
             .replace("HEARD_AS", f" (often heard as {heard})" if heard else ""))
 
 
@@ -365,10 +391,11 @@ class Assistant:
         self._client = fresh()
         self.name = name
         self._people = dict(people or {})  # Split's person ids -> names; empty turns expenses off
-        self._system = system_prompt(name, aliases, self._people)
+        self._aliases = tuple(aliases)
 
     def plan(self, text: str, lists: list[dict], calendars: list[dict], zone: ZoneInfo, now: datetime,
-             weather: bool = False, day_plan: bool = False, dinners: bool = False) -> Plan:
+             offers: Collection[str] = ()) -> Plan:
+        """offers: what else the dashboard can do right now, of OFFERS."""
         text = " ".join(text.split())[:MAX_TEXT]
         if not text:
             raise AssistantError(f"Säg något efter {self.name}.")
@@ -382,8 +409,8 @@ class Assistant:
         request = {
             "model": MODEL,
             "max_tokens": 2048,  # room for a recipe
-            "system": self._system,
-            "tools": _tools(lists, calendars, weather, self._people, day_plan, dinners),
+            "system": system_prompt(self.name, self._aliases, self._people, offers),
+            "tools": _tools(lists, calendars, self._people, offers),
             "messages": [{"role": "user", "content": f"{json.dumps(context, ensure_ascii=False)}\n\nCommand: {text}"}],
         }
         try:

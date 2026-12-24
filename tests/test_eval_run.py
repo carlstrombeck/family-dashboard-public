@@ -19,6 +19,28 @@ def test_every_case_is_well_formed():
         assert case["expect"].get("reply") or case["expect"].get("actions"), case["id"]
 
 
+def test_cases_only_expect_what_an_action_can_have():
+    """A misspelled field in a case would look like the model's mistake."""
+    can_have = {
+        "list_items": {"list_id", "item_keywords", "item_count"}, "list_ticked": {"list_id", "item_keywords", "item_count"},
+        "list_read": {"list_id"}, "day": {"date", "days"}, "find_event": {"search_keywords"},
+        "event": {"calendar", "allDay", "title_keywords", "location_keywords", "start", "end"},
+        "expense": {"amount", "paid_by", "date", "category_any"}, "day_plan": {"date", "changes"},
+        "dinner_show": {"date"}, "dinner_change": {"date", "dish", "dish_keywords"}, "weather": {"date"},
+        "timer": {"action", "seconds", "label", "label_keywords"}, "screen": {"tile", "action", "days"}, "undo": set(),
+        "answer": {"max_chars", "max_bullets", "max_steps", "must_contain_any", "spoken_contains", "spoken_max_sentences"},
+    }
+    context, cases = load(CASES)
+    ids = {lst["id"] for lst in context["lists"]}
+    seen = set()
+    for case in cases:
+        for action in case["expect"].get("actions", []):
+            assert set(action) - {"type"} <= can_have[action["type"]], case["id"]
+            assert action.get("list_id") in {None, *ids}, case["id"]
+            seen.add(action["type"])
+    assert seen == set(can_have)  # everything the assistant can do has a case
+
+
 def test_runner_scores_each_repeat_and_marks_flaky_cases():
     context, cases = load(CASES)
     case = next(c for c in cases if c["id"] == "list-two-items")
@@ -54,12 +76,20 @@ def test_voice_log_becomes_draft_cases_marked_for_review():
          "done": [{"type": "list_items", "list": "Inköp", "items": ["Mjölk"]}]},
         {"at": "2026-10-09T08:00:00+02:00", "text": "ångra", "reply": "", "done": [{"type": "undo", "what": "x"}]},
         {"at": "2026-10-09T08:05:00+02:00", "text": "lägg till", "reply": "Vad ska läggas till?", "done": []},
+        {"at": "2026-12-26T09:00:00+01:00", "text": "vad står på att göra och när är kalaset", "reply": "",
+         "done": [{"type": "list_read", "list": "Att göra"}, {"type": "find_event", "search": "Kalas"}]},
+        {"at": "2026-10-09T09:00:00+02:00", "text": "hur blir vädret", "reply": "", "done": [{"type": "weather", "day": "today"}]},
+        {"at": "2026-12-26T09:05:00+01:00", "text": "timer 5 min", "reply": "",
+         "done": [{"type": "timer", "action": "start", "seconds": 300, "label": ""}]},
     ]
     result = draft(entries)
-    assert [c["text"] for c in result["cases"]] == ["lägg till mjölk", "lägg till"]
-    first, second = result["cases"]
+    assert [c["text"] for c in result["cases"]][:2] == ["lägg till mjölk", "lägg till"]
+    first, second, looked_up, weather, timer = result["cases"]
+    assert looked_up["expect"]["actions"] == [{"type": "list_read", "list_id": "Att göra"}, {"type": "find_event", "search_keywords": ["kalas"]}]
+    assert weather["expect"]["actions"] == [{"type": "weather"}]  # logged before the forecast had a date
+    assert timer["expect"]["actions"] == [{"type": "timer", "action": "start", "seconds": 300}]
     assert first["review"] and first["now"] == "2026-10-09T07:45:00"
     assert first["expect"]["actions"][0] == {"type": "list_items", "list_id": "Inköp", "item_count": 1, "item_keywords": ["mjölk"]}
     assert second["expect"] == {"reply": True}
-    assert result["context"]["lists"] == [{"id": "Inköp", "title": "Inköp"}]
+    assert result["context"]["lists"] == [{"id": "Att göra", "title": "Att göra"}, {"id": "Inköp", "title": "Inköp"}]
     json.dumps(result, ensure_ascii=False)
