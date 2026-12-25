@@ -1008,7 +1008,8 @@ def create_app(
         try:
             return fn()
         except SpotifyError as exc:
-            status = {"spotify_not_connected": 503, "no_device": 409, "premium_required": 403, "bad_action": 400}
+            status = {"spotify_not_connected": 503, "no_device": 409, "premium_required": 403, "bad_action": 400,
+                      "pick_speaker": 409, "no_such_speaker": 404, "no_volume": 409, "bad_uri": 400, "spotify_busy": 429}
             raise ApiError(status.get(exc.code, 502), exc.code, str(exc)) from exc
         except StoreError as exc:
             raise ApiError(502, "storage_error", str(exc)) from exc

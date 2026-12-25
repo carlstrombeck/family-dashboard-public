@@ -6,6 +6,7 @@ import { clothes, clothesPictures, closeDay, dayIsShown, dishPicture, eventPictu
 import { h } from "./dom.js";
 import { addTile, agendaDays, arrangeSoon, isArranging, openTile, removeTile, rest, setAgendaDays, setUpTiles,
   startArranging, stepper, tileCommand, tileName, useLayouts } from "./layout.js";
+import { closeMusic, drawMusic, openMusic, setUpMusic, tickMusic } from "./music.js";
 import { isDark, setUpNight, tickNight, wasDark } from "./night.js";
 import { addToTimer, isRinging, isTiming, needsScreen, remindAt, runningTimers, setUpTimers, startTimer, stopRinging, stopTimers, timerChoices,
   timerLength, timerSummary, withTimers } from "./timers.js";
@@ -43,7 +44,16 @@ const STRINGS = {
     noSharedNotes: "No Keep notes are shared with the family yet.",
     cdUnits: ["days", "hours", "min", "sec"], cdDone: "Today!", cdWeeks: (weeks) => `Week ${weeks}`,
     spPrev: "Previous", spPlay: "Play or pause", spNext: "Next", spNothing: "Nothing playing",
-    spStart: "Press play to carry on where you left off",
+    spStart: "Tap to choose something",
+    mwSearch: "What do you want to listen to?", mwPick: "Search, or tap something", mwVolume: "Volume", mwApp: "Open in Spotify ↗", mwRecent: "Played from here",
+    mwHint: (name) => `Or say “${name}, spela julmusik”.`, musicDid: { play: "▶ Playing", pause: "⏸ Paused", next: "⏭ Next song", previous: "⏮ Previous song" },
+    mwNoSpeakers: "No speaker is awake", mwLookAgain: "Look again", mwStarting: "Starting…", mwMore: "Show more", mwNothing: (what) => `Nothing found for “${what}”.`,
+    mwKind: { playlist: "Playlist", track: "Song", artist: "Artist", album: "Album" }, mwKinds: { playlist: "Playlists", track: "Songs", artist: "Artists", album: "Albums" },
+    mwPicks: { christmas: "Christmas", kids: "Children's songs", disney: "Disney", dinner: "Dinner", calm: "Calm", dance: "Dance", swedish: "Swedish hits", jazz: "Jazz", sleep: "Good night" },
+    mwWrong: { no_device: "Spotify can't find a speaker that's awake. Open Spotify on one of them, then tap Look again.", pick_speaker: "Which speaker? Tap one.",
+      no_such_speaker: "Spotify can't find that speaker any more. It may be asleep.", premium_required: "Spotify only lets Premium accounts be controlled from here.",
+      no_volume: "The volume of that speaker can't be changed from here.", spotify_busy: "Spotify wants us to wait a little. Try again in a minute.",
+      spotify_not_connected: "Spotify isn't connected.", other: "Spotify didn't answer. Try again." },
     trips: "Upcoming trips", tripNow: "Away now", tripIn: (n) => (n === 0 ? "Today" : n === 1 ? "Tomorrow" : `In ${n} days`),
     nights: (n) => `${n} night${n === 1 ? "" : "s"}`, noReturn: "no flight home yet",
     cdSince: (n, pct) => `${n} days done · ${pct} %`,
@@ -88,7 +98,7 @@ const STRINGS = {
     wear: { overall: "snowsuit", wool: "wool underneath", rain: "rain clothes", boots: "wellies", under: "warm layers", warm: "warm jacket",
       jacket: "light jacket", jumper: "jumper", cool: "cool clothes", hat: "hat", mittens: "mittens", sunhat: "sun hat", sunscreen: "sunscreen" },
     help: "What can I say?", forExample: (text) => `e.g. “${text}”`, sayFirst: (name) => `Say “${name}” first, or tap the microphone. It understands Swedish.`,
-    helpGroups: { lists: "Lists", calendar: "Calendar", plan: "Who does what", dinner: "Dinner", timer: "Timers and reminders", ask: "Anything else",
+    helpGroups: { lists: "Lists", calendar: "Calendar", plan: "Who does what", dinner: "Dinner", music: "Music", timer: "Timers and reminders", ask: "Anything else",
       split: "Split", screen: "The screen", day: "Our day" },
   },
   sv: {
@@ -105,7 +115,16 @@ const STRINGS = {
     noSharedNotes: "Inga Keep-anteckningar är delade med familjen än.",
     cdUnits: ["dagar", "tim", "min", "sek"], cdDone: "Idag!", cdWeeks: (weeks) => `Vecka ${weeks}`,
     spPrev: "Föregående", spPlay: "Spela eller pausa", spNext: "Nästa", spNothing: "Inget spelas",
-    spStart: "Tryck play för att fortsätta där ni slutade",
+    spStart: "Tryck för att välja något",
+    mwSearch: "Vad vill ni lyssna på?", mwPick: "Sök, eller tryck på något", mwVolume: "Volym", mwApp: "Öppna i Spotify ↗", mwRecent: "Spelat härifrån",
+    mwHint: (name) => `Eller säg ”${name}, spela julmusik”.`, musicDid: { play: "▶ Spelar", pause: "⏸ Pausat", next: "⏭ Nästa låt", previous: "⏮ Föregående låt" },
+    mwNoSpeakers: "Ingen högtalare är vaken", mwLookAgain: "Leta igen", mwStarting: "Startar…", mwMore: "Visa fler", mwNothing: (what) => `Hittade inget för ”${what}”.`,
+    mwKind: { playlist: "Spellista", track: "Låt", artist: "Artist", album: "Album" }, mwKinds: { playlist: "Spellistor", track: "Låtar", artist: "Artister", album: "Album" },
+    mwPicks: { christmas: "Julmusik", kids: "Barnvisor", disney: "Disney", dinner: "Middag", calm: "Lugnt", dance: "Dansa", swedish: "Svenska hits", jazz: "Jazz", sleep: "Godnatt" },
+    mwWrong: { no_device: "Spotify hittar ingen högtalare som är vaken. Öppna Spotify på en av dem och tryck på Leta igen.", pick_speaker: "Vilken högtalare? Tryck på en.",
+      no_such_speaker: "Spotify hittar inte den högtalaren längre. Den kanske sover.", premium_required: "Spotify låter bara Premium-konton styras härifrån.",
+      no_volume: "Volymen på den högtalaren går inte att ändra härifrån.", spotify_busy: "Spotify vill att vi väntar en stund. Försök igen om en minut.",
+      spotify_not_connected: "Spotify är inte kopplat.", other: "Spotify svarade inte. Försök igen." },
     trips: "Kommande resor", tripNow: "Borta nu", tripIn: (n) => (n === 0 ? "Idag" : n === 1 ? "Imorgon" : `Om ${n} dagar`),
     nights: (n) => `${n} ${n === 1 ? "natt" : "nätter"}`, noReturn: "inget hemflyg än",
     cdSince: (n, pct) => `${n} dagar gått · ${pct} %`,
@@ -150,7 +169,7 @@ const STRINGS = {
     wear: { overall: "overall", wool: "ull under", rain: "regnkläder", boots: "stövlar", under: "varmt under", warm: "varm jacka",
       jacket: "tunn jacka", jumper: "tröja", cool: "svala kläder", hat: "mössa", mittens: "vantar", sunhat: "solhatt", sunscreen: "solkräm" },
     help: "Vad kan jag säga?", forExample: (text) => `t.ex. ”${text}”`, sayFirst: (name) => `Säg ”${name}” först, eller tryck på mikrofonen.`,
-    helpGroups: { lists: "Listor", calendar: "Kalender", plan: "Vem gör vad", dinner: "Middag", timer: "Timer och påminnelser", ask: "Fråga om vad som helst",
+    helpGroups: { lists: "Listor", calendar: "Kalender", plan: "Vem gör vad", dinner: "Middag", music: "Musik", timer: "Timer och påminnelser", ask: "Fråga om vad som helst",
       split: "Split", screen: "Skärmen", day: "Vår dag" },
   },
 };
@@ -658,6 +677,33 @@ function assignLanes(events) {
   return sorted;
 }
 
+// Whole days in the week: one bar over all the days something lasts, at most three rows high.
+function allDayRow(days, colorOf) {
+  const bars = [];
+  days.forEach(({ events }, day) => events.filter((e) => e.whole).forEach((e) => {
+    const title = e.title || t.noTitle;
+    const going = bars.find((bar) => bar.to === day && bar.title === title && bar.color === colorOf(e));
+    if (going) going.to = day + 1;
+    else bars.push({ title, color: colorOf(e), from: day, to: day + 1 });
+  }));
+  bars.sort((a, b) => a.from - b.from || (b.to - b.from) - (a.to - a.from));
+  const rows = [];
+  for (const bar of bars) {
+    bar.row = rows.findIndex((end) => end <= bar.from);
+    if (bar.row < 0) bar.row = rows.push(0) - 1;
+    rows[bar.row] = bar.to;
+  }
+  const covers = (bar, day) => bar.from <= day && day < bar.to;
+  const crowded = days.map((_, day) => bars.some((bar) => bar.row > 2 && covers(bar, day))); // the third row says how many more
+  const shown = bars.filter((bar) => bar.row < 2 || (bar.row === 2 && !crowded.some((full, day) => full && covers(bar, day))));
+  const more = days.map((_, day) => bars.filter((bar) => covers(bar, day) && !shown.includes(bar)).length);
+  const place = (row, from, to = from + 1) => ({ "grid-row": String(row + 1), "grid-column": `${from + 2} / ${to + 2}` });
+  return h("div", { class: "wk-row wk-allday" },
+    days[0].i === 0 && h("div", { class: "wk-cell today", style: { "grid-row": `1 / span ${Math.min(Math.max(rows.length, 1), 3)}`, "grid-column": "2" } }),
+    shown.map((bar) => h("div", { class: "wk-chip", style: { "--c": bar.color, ...place(bar.row, bar.from, bar.to) } }, bar.title)),
+    more.map((n, day) => n > 0 && h("div", { class: "wk-more", style: place(2, day) }, `+${n}`)));
+}
+
 function weekView(days, now, colorOf) {
   const [first, last] = weekHours(days);
   const span = last - first;
@@ -669,14 +715,6 @@ function weekView(days, now, colorOf) {
     h("div", { class: `wk-day${i === 0 ? " today" : ""}${weekendOf(dayStart) ? " weekend" : ""}` },
       h("span", { class: "wk-name" }, i === 0 ? t.today : cap(fmt.shortWeekday.format(dayStart))),
       h("span", { class: "wk-date" }, dayStart.getDate())));
-
-  const allDay = days.map(({ i, events }) => {
-    const whole = events.filter((e) => e.whole);
-    const shown = whole.length > 3 ? whole.slice(0, 2) : whole;
-    return h("div", { class: `wk-cell${i === 0 ? " today" : ""}` },
-      shown.map((e) => h("div", { class: "wk-chip", style: { "--c": colorOf(e) } }, e.title || t.noTitle)),
-      whole.length > shown.length && h("div", { class: "wk-more" }, `+${whole.length - shown.length}`));
-  });
 
   const hours = [];
   const lines = [];
@@ -719,7 +757,7 @@ function weekView(days, now, colorOf) {
 
   return h("div", { class: "week" },
     h("div", { class: "wk-row wk-heads" }, h("div"), heads),
-    h("div", { class: "wk-row wk-allday" }, h("div"), allDay),
+    allDayRow(days, colorOf),
     h("div", { class: "wk-row wk-body" }, lines, h("div", { class: "wk-hours" }, hours), columns));
 }
 
@@ -987,14 +1025,44 @@ function renderSpotify() {
   const play = $("sp-play");
   play.innerHTML = sp.playing ? SP_PAUSE : SP_PLAY;
   play.classList.toggle("on", sp.playing);
+  drawMusic();
   tickSpotify();
+}
+
+const songElapsed = (sp) => (sp.progress || 0) + (sp.playing ? Date.now() - state.spotifyAt : 0);
+
+// Something was started from here: show it at once, and ask Spotify what became of it in a moment.
+function spotifyStarted(what, speaker) {
+  const artist = what.kind === "track" ? what.by : join(" · ", t.mwKind[what.kind], what.by);
+  state.spotify = { ...(state.spotify || {}), playing: true, progress: 0, device: { ...((state.spotify || {}).device || {}), name: speaker },
+    item: { title: what.title, artist, image: what.image, duration: 0, url: "" } };
+  state.spotifyAt = Date.now();
+  renderSpotify();
+  for (const ms of [1200, 4000]) setTimeout(loadSpotify, ms);
+}
+
+function placeMusic() {
+  setUpMusic({
+    words: () => t, api, act: spotifyAction, started: spotifyStarted, reload: (ms) => setTimeout(loadSpotify, ms),
+    song: () => state.spotify && { ...state.spotify, elapsed: songElapsed(state.spotify) },
+    moved: (name) => { if (state.spotify) { state.spotify.device = { ...(state.spotify.device || {}), name }; renderSpotify(); } },
+    hint: () => state.config.assistant && voice.on && t.mwHint(state.config.assistant.name),
+  });
+  $("spotify-panel").addEventListener("click", (event) => {
+    // The way the tap came, as the play button has a new icon by now.
+    if (isArranging() || event.composedPath().some((el) => el.matches && el.matches(".sp-controls, .tile-name, .tile-tools, .tile-size"))) return;
+    if (!wideHeader.matches && $("spotify-panel").classList.contains("folded")) return; // a tap unfolds it
+    event.preventDefault(); // the logo is a link to Spotify, for when there's no window
+    openMusic();
+  });
 }
 
 // Move the progress bar along between polls.
 function tickSpotify() {
   const sp = state.spotify;
+  tickMusic();
   if (!sp || !sp.item || !sp.item.duration) { $("sp-fill").style.width = "0"; return; }
-  const elapsed = (sp.progress || 0) + (sp.playing ? Date.now() - state.spotifyAt : 0);
+  const elapsed = songElapsed(sp);
   $("sp-fill").style.width = `${Math.min(100, (elapsed / sp.item.duration) * 100)}%`;
   if (sp.playing && elapsed > sp.item.duration + 1500 && !state.spotifySoon) { // next song: ask now
     state.spotifySoon = true;
@@ -1014,7 +1082,7 @@ async function spotifyAction(action) {
   try {
     await api(`/api/spotify/${action}`, { method: "POST" });
   } catch (err) {
-    toast(err.message || t.saveFailed);
+    toast(t.mwWrong[err.code] || t.mwWrong.other);
   }
   setTimeout(loadSpotify, 600);
 }
@@ -1958,7 +2026,7 @@ const voice = { recognizer: null, mode: null, busy: false, speaking: 0, jobs: []
   begun: null, // {text, timer}: a sentence that isn't finished
   asked: null }; // {turns: [{said, asked}], at}: what was said before, and the question back
 // What this page can show or do by itself; older pages aren't offered it.
-const CAN = ["tick", "look_up", "timer", "screen", "sort", "shop", "remind"];
+const CAN = ["tick", "look_up", "timer", "screen", "sort", "shop", "remind", "music"];
 
 function voiceBubble(text, kind = "") {
   const el = $("voice-bubble");
@@ -2116,6 +2184,8 @@ const BY_ITSELF = [
   [/^(?:hej )?(?:god ?morgon|god ?morron|gomorron|godmorgon)$/, () => openDay("morning")],
   [/^(?:hej )?(?:god ?natt|sov gott|gonatt)$/, () => openDay("night")],
   [/^(?:(?:visa|läs|läs upp|berätta om) )?vår dag$/, () => openDay()],
+  [/^(?:öppna|visa|starta) (?:spotify|musiken|musikspelaren)$/, () => { if (state.config.spotify) openMusic(); }],
+  [/^stäng (?:spotify|musikfönstret)$/, () => closeMusic()],
   [/^(?:vad|vilka kommandon) kan (?:du|man|jag|vi)(?: (?:göra|säga|fråga|fråga om|be om|fråga dig|säga till dig))?$|^hjälp(?: mig)?$/, () => {
     showHelp();
     return speak("Det här är några saker du kan säga.");
@@ -2135,18 +2205,19 @@ const EXAMPLES = {
   calendar: ["fotboll imorgon klockan 12", "när är tandläkaren", "vad händer på lördag"],
   plan: ["ONE lämnar och TWO hämtar imorgon", "TWO jobbar hemma på fredag", "vem hämtar på torsdag"],
   dinner: ["vad blir det till middag", "vi äter tacos på fredag", "handla till alla middagar"],
+  music: ["spela julmusik", "nästa låt", "pausa musiken", "höj volymen"],
   timer: ["timer 10 minuter till pastan", "två minuter till", "påminn oss klockan 8 om matsäcken"],
   ask: ["hur blir vädret imorgon", "hur länge ska ägg koka", "ge mig ett recept på pannkakor"],
   split: ["ONE betalade 200 kronor på Ica"],
   screen: ["göm middagen", "visa fem dagar i kalendern", "ångra"],
   day: ["god morgon", "god natt"],
 };
-const HELP_ICONS = { lists: "🛒", calendar: "📅", plan: "👋", dinner: "🍽️", timer: "⏱", ask: "💬", split: "💰", screen: "🖥️", day: "🧸" };
+const HELP_ICONS = { lists: "🛒", calendar: "📅", plan: "👋", dinner: "🍽️", music: "🎵", timer: "⏱", ask: "💬", split: "💰", screen: "🖥️", day: "🧸" };
 
 function examples() {
   const { plan, split, dinners, keep } = state.config;
   const [one, two] = Object.values(plan || split || {});
-  const there = { lists: keep && keep.lists.length, plan, split, dinner: dinners, calendar: true, timer: true, ask: true, screen: true, day: true };
+  const there = { lists: keep && keep.lists.length, plan, split, dinner: dinners, music: state.config.spotify && state.spotify, calendar: true, timer: true, ask: true, screen: true, day: true };
   return Object.entries(EXAMPLES).filter(([group]) => there[group])
     .map(([group, lines]) => [group, lines.map((line) => line.replace("ONE", one).replace("TWO", two))]);
 }
@@ -2455,6 +2526,12 @@ const ACTIONS = {
     changes: yes,
     text: ({ tile, action, days }) => `${tileName(tile) || t.arrange}: ${days ? `${days} ${t.cdUnits[0]}` : t.tileDid[action]}`,
     run: arrangeByVoice,
+  },
+  music: { // nothing is said over the music, except when somebody asks
+    quiet: ({ action }) => action !== "what",
+    text: ({ action, title, by, speaker, volume }) => (action === "volume" ? `🔊 ${volume} %`
+      : title ? join(" · ", `${action === "what" ? "🎵" : "▶"} ${title}`, by, speaker) : action === "what" ? t.spNothing : join(" · ", t.musicDid[action], speaker)),
+    say: ({ title, by }) => (title ? `Det är ${title}${by ? ` med ${by}` : ""}.` : "Inget spelas just nu."),
   },
   undo: {
     text: ({ what }) => join(": ", t.undone, what),
@@ -2772,6 +2849,7 @@ async function runJob(job) {
       const did = kind.run ? kind.run(action, job.at) : {};
       if (did.failed) { failed.push(did.failed); continue; }
       if (did.undo) undos.push(did.undo);
+      if (kind.quiet && kind.quiet(action)) { lines.push(kind.text(action)); continue; }
       const said = did.say || (kind.show ? await kind.show(action) : kind.say(action));
       lines.push(said.nothing || kind.text(action));
       glances += !!kind.show && !said.nothing;
@@ -2821,6 +2899,7 @@ function refreshTouched(touched) {
   if (touched.includes("expense")) loadAccounts();
   if (touched.includes("day_plan")) loadPlan();
   if (touched.includes("dinner_change")) loadDinners();
+  if (touched.includes("music")) for (const ms of [600, 3000]) setTimeout(loadSpotify, ms);
 }
 
 // Timers and tiles are undone by the page that did it, for as long as it hasn't been reloaded.
@@ -3075,7 +3154,7 @@ async function loadConfig() {
 async function init() {
   setLanguage();
   showSignInError();
-  setUpNight(stirred, (dark) => { pauseAmbience(dark); if (!dark) loadAll(); });
+  setUpNight(stirred, (dark) => { pauseAmbience(dark); if (dark) closeMusic(); if (!dark) loadAll(); });
   const hours = wasDark();
   if (hours) { // reloaded in the small hours: stay dark
     state.lastTouch = 0;
@@ -3106,6 +3185,7 @@ async function init() {
   placeTiles();
   setUpVoice();
   placeTimers();
+  placeMusic();
   $("vs-close").addEventListener("click", () => { closeSheet(); hush(); });
   $("voice-sheet").addEventListener("click", (event) => { if (event.target === $("voice-sheet")) closeSheet(); });
   $("voice-sheet").addEventListener("pointerdown", () => keepSheet());

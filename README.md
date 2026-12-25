@@ -16,7 +16,7 @@ An always-on kitchen dashboard for an iPad: the family's week from Google Calend
 - **At night** (23:00 to 06:00) a screen nobody touches dims to a dark clock. A tap, or a voice command, brings everything back.
 - **Dinner:** a row with tonight's dish that opens to the next three dinners at home (days covered by a trip are skipped), suggested by Claude when `ANTHROPIC_API_KEY` is set. Swap a dish, or put what it needs on the shopping list; for all of them at once, amounts are added up. `DINNER_NOTES` says who eats and what to avoid; it, the dates and recent dishes are sent to the Anthropic API.
 - **Voice commands overlap:** say the next "ASCA, …" while the last one is still being carried out. They run in order and are answered together.
-- **Spotify:** what the connected account is playing and on which speaker, with play/pause and skip (Premium). Make an app at developer.spotify.com with the redirect URI `https://<dashboard>/auth/spotify/callback`, set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, then connect the account on /setup.
+- **Spotify:** what the connected account is playing and on which speaker, with play/pause and skip (Premium). Tap the tile for a bigger window: search and it plays, tap Christmas music, children's songs or dinner music, pick the speaker and set the volume. The music plays on whatever shows up as a device in Spotify, not from the dashboard. To set it up, make an app at developer.spotify.com with the redirect URI `https://<dashboard>/auth/spotify/callback`, set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, then connect the account on /setup.
 - **Ambience:** snow, rain, a sunny glow or stars to match the weather outside, and the days of the year: lights in Advent, snow and lights at Christmas, Lucia candlelight, New Year's Eve fireworks, Easter, Midsummer, Halloween, and confetti on the countdown's day. Preview one with `?ambience=snow` (or `rain`, `storm`, `sun`, `stars`, `fog`, `christmas`, `advent`, `lucia`, `newyear`, `halloween`, `midsummer`, `easter`, `celebrate`); `?ambience=off` turns it off. Reduced motion keeps only what stands still.
 - **Lists:** Google Keep notes shared with your family. Tick items off, add new ones, or drag them into a new order. What's been on the list before comes up while you type, and an item that's there already isn't added twice. A long shopping list can be put in the order things come in the shop. Changes reach Keep on your phones within seconds.
 - **Voice:** tap the mic, or switch on hands-free and start with the wake word. It adds and ticks off list items, adds and finds calendar events, says who picks up and what's for dinner, starts timers, logs shared expenses, shows the weather, hides and shows tiles, answers questions ("hur gör man pannkakor?") in a card, and reads its answer aloud. "Ångra" undoes the last command, "vad kan du?" shows examples, and a log shows the last 50.
@@ -261,6 +261,7 @@ What it understands (Swedish first, English works too):
 | "ASCA, sortera inköpslistan" | Puts it in the order things come in the shop |
 | "ASCA, lägg till konferens 3–4 november i kalendern" | Adds an all-day event (or a timed one: "på fredag klockan 18") |
 | "ASCA, vad gör vi i helgen?" / "vem hämtar imorgon?" | Shows and reads out the events, who drops off and picks up, and dinner |
+| "ASCA, spela julmusik" / "sätt på ABBA i vardagsrummet" / "nästa låt" / "höj volymen" | Plays and controls Spotify, without talking over it |
 | "ASCA, när är tandläkaren?" | Finds it in the calendars, up to a year ahead |
 | "ASCA, Alex lämnar och Sam hämtar imorgon" | Fills in who does what |
 | "ASCA, vad blir det till middag?" / "byt middagen" / "på fredag äter vi tacos" | Shows, swaps or sets a dinner |
@@ -331,7 +332,7 @@ app/
   weather.py      weather from Open-Meteo
   accounts.py     EuroBonus (from Gmail)
   trips.py        upcoming trips, from the calendars
-  spotify.py      what's playing, pause and skip
+  spotify.py      what's playing, search, speakers, volume
   dayplan.py      who drops off, picks up and works where
   dinners.py      dinner suggestions, via Claude
   assistant.py    voice commands: a sentence becomes checked actions, via Claude
@@ -340,7 +341,7 @@ app/
   cache.py        a small in-memory cache
   demo.py         sample data for DEMO_MODE
 evals/            assistant evals: cases.json, run.py, score.py, from_log.py
-public/           the dashboard page (plain HTML/CSS/JS, no build step): app.js, layout.js (the tiles), timers.js,
+public/           the dashboard page (plain HTML/CSS/JS, no build step): app.js, layout.js (the tiles), timers.js, music.js (the Spotify window),
                   night.js (the dark clock) and ambience.js (weather and holidays)
 supabase/         migration for the storage table
 scripts/          keep_master_token.py

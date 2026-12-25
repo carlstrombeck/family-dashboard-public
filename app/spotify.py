@@ -172,6 +172,7 @@ class Spotify:
     def devices(self) -> list[dict]:
         resp = self._call("GET", "/me/player/devices")
         if resp.status_code != 200:
+            log.warning("Spotify's list of speakers failed: %s %s %s", resp.status_code, *_error(resp))
             raise SpotifyError("spotify_error", f"Spotify didn't answer ({resp.status_code}).")
         return [{"id": d["id"], "name": d.get("name") or "", "type": d.get("type") or "", "active": bool(d.get("is_active")),
                  "volume": d.get("volume_percent")} for d in resp.json().get("devices") or [] if d.get("id") and not d.get("is_restricted")]
@@ -266,13 +267,21 @@ def summarize_found(kind: str, item: dict | None) -> dict | None:
             "title": item["name"], "by": by, "image": image or ""}
 
 
+# A kind of music rather than a name. There are artists and albums called "Julmusik" too, but nobody means them.
+A_KIND = re.compile(r"musik|music|visor|låtar|sånger|songs|\bhits\b|spellist|playlist|\bmix\b"
+                    r"|^(jul|christmas|jazz|rock|pop|disco|soul|blues|metal|schlager|klassiskt|lugnt|party|fest|dans|barn|disney)$", re.IGNORECASE)
+
+
 def best(found: dict[str, list[dict]], query: str, kind: str | None = None) -> dict | None:
     """What to play right away: the kind asked for, else whatever is called exactly that, else a playlist."""
+    query = query.strip()
+    if not kind and A_KIND.search(query):
+        kind = "playlist"
     if kind and found.get(kind):
         return found[kind][0]
     for exact in ("artist", "track", "album"):
         for item in found.get(exact) or []:
-            if item["title"].casefold().strip() == query.casefold().strip():
+            if item["title"].casefold().strip() == query.casefold():
                 return item
     return next((found[k][0] for k in KINDS if found.get(k)), None)
 

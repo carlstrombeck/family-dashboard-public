@@ -107,6 +107,8 @@ def test_what_plays_right_away(monkeypatch):
     title = lambda query, kind=None: spotify.best(found, query, kind)["title"]  # noqa: E731
     assert title("julmusik") == "Julmusik"  # a kind of music: a playlist
     assert title("abba") == "ABBA" and title("last christmas") == "Last Christmas"  # called exactly that
+    found["artist"].append({"kind": "artist", "title": "Julmusik", "uri": "spotify:artist:r2"})
+    assert spotify.best(found, "julmusik")["kind"] == "playlist"  # not the artist who took that name
     assert title("wham", "track") == "Last Christmas"
     assert title("abba", "album") == "ABBA"  # no album was found
     assert spotify.best({}, "x") is None
