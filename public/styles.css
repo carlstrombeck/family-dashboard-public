@@ -628,6 +628,7 @@ button.attention { border: 0; font-family: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .ringing, .ring-bell { animation: none; } }
 .countdown h2 { font-size: 17px; color: var(--accent); }
 .countdown .panel-head { padding: 13px 20px 6px; }
+.cd-weeks { margin-left: auto; flex: none; color: var(--muted); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .cd-time { display: flex; gap: 14px; align-items: baseline; }
 .cd-part { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .cd-num { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }

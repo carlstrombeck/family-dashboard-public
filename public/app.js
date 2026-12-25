@@ -41,7 +41,7 @@ const STRINGS = {
     notChecklist: (t) => `“${t}” is a note, not a checklist.`,
     keepMissing: "Google Keep isn't set up yet.", lists: "Lists",
     noSharedNotes: "No Keep notes are shared with the family yet.",
-    cdUnits: ["days", "hours", "min", "sec"], cdDone: "Today!",
+    cdUnits: ["days", "hours", "min", "sec"], cdDone: "Today!", cdWeeks: (weeks) => `Week ${weeks}`,
     spPrev: "Previous", spPlay: "Play or pause", spNext: "Next", spNothing: "Nothing playing",
     spStart: "Press play to carry on where you left off",
     trips: "Upcoming trips", tripNow: "Away now", tripIn: (n) => (n === 0 ? "Today" : n === 1 ? "Tomorrow" : `In ${n} days`),
@@ -103,7 +103,7 @@ const STRINGS = {
     notChecklist: (t) => `”${t}” är en anteckning, inte en checklista.`,
     keepMissing: "Google Keep är inte inställt än.", lists: "Listor",
     noSharedNotes: "Inga Keep-anteckningar är delade med familjen än.",
-    cdUnits: ["dagar", "tim", "min", "sek"], cdDone: "Idag!",
+    cdUnits: ["dagar", "tim", "min", "sek"], cdDone: "Idag!", cdWeeks: (weeks) => `Vecka ${weeks}`,
     spPrev: "Föregående", spPlay: "Spela eller pausa", spNext: "Nästa", spNothing: "Inget spelas",
     spStart: "Tryck play för att fortsätta där ni slutade",
     trips: "Kommande resor", tripNow: "Borta nu", tripIn: (n) => (n === 0 ? "Idag" : n === 1 ? "Imorgon" : `Om ${n} dagar`),
@@ -300,6 +300,13 @@ function problem(error, fallbackTitle) {
 // A countdown (COUNTDOWN_TO / COUNTDOWN_LABEL), ticking every second.
 const COUNTDOWN_LINGER_MS = 14 * 86_400_000; // after the day, "Today!" stays two weeks, then it goes
 
+// "3+2": whole weeks and days since a day (COUNTDOWN_WEEKS_FROM), or "" before it. Rounded, since a day can have 23 hours.
+function weeksSince(day, now) {
+  const [y, m, d] = String(day || "").split("-").map(Number);
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(y, m - 1, d)) / 86_400_000);
+  return days >= 0 ? `${Math.floor(days / 7)}+${days % 7}` : "";
+}
+
 function renderCountdown(now) {
   const cd = state.config.countdown;
   const panel = $("countdown-panel");
@@ -312,6 +319,9 @@ function renderCountdown(now) {
   }
   if (!show) return;
   $("cd-label").textContent = cd.label;
+  const weeks = left > 0 ? weeksSince(cd.weeksFrom, now) : "";
+  $("cd-weeks").hidden = !weeks;
+  $("cd-weeks").textContent = weeks && t.cdWeeks(weeks);
   // Days done since the start, and a bar for how far along it is.
   const start = cd.from && new Date(cd.from);
   const total = start ? target - start : NaN;
@@ -335,8 +345,10 @@ function renderCountdown(now) {
 }
 
 function countdownSummary() {
-  const left = new Date(state.config.countdown.to) - new Date();
-  return left > 0 ? t.cdLeft(Math.floor(left / 86_400_000)) : `🎉 ${t.cdDone}`;
+  const now = new Date(), left = new Date(state.config.countdown.to) - now;
+  if (left <= 0) return `🎉 ${t.cdDone}`;
+  const weeks = weeksSince(state.config.countdown.weeksFrom, now);
+  return t.cdLeft(Math.floor(left / 86_400_000)) + (weeks && ` · ${t.cdWeeks(weeks).toLowerCase()}`);
 }
 
 function tickClock() {

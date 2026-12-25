@@ -586,7 +586,11 @@ def test_countdown_comes_from_settings_only(tmp_path):
     c = TestClient(main.create_app(S(data_dir=tmp_path, demo=True, countdown_to="2027-05-05T00:00:00+02:00",
                                      countdown_label="Something nice")))
     assert c.get("/api/config").json()["countdown"] == {"to": "2027-05-05T00:00:00+02:00", "from": None,
-                                                         "label": "Something nice"}
+                                                         "weeksFrom": None, "label": "Something nice"}
+    s = load_settings({"COUNTDOWN_TO": "2027-05-05T00:00:00+02:00", "COUNTDOWN_WEEKS_FROM": " 2027-01-04 "})
+    c = TestClient(main.create_app(S(data_dir=tmp_path, demo=True, countdown_to=s.countdown_to,
+                                     countdown_weeks_from=s.countdown_weeks_from)))
+    assert c.get("/api/config").json()["countdown"]["weeksFrom"] == "2027-01-04"
 
 
 def test_health_tells_which_version_runs(tmp_path, monkeypatch):

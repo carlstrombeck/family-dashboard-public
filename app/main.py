@@ -314,6 +314,7 @@ def create_app(
             "plan": dict(plan_people) or None,
             "dinners": dinners is not None,
             "countdown": {"to": settings.countdown_to, "from": settings.countdown_from or None,
+                          "weeksFrom": settings.countdown_weeks_from or None,
                           "label": settings.countdown_label} if settings.countdown_to else None,
             "defaultCalendar": settings.default_calendar or None,
             "night": settings.night,
