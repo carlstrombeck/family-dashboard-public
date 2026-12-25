@@ -302,6 +302,21 @@ def dinners(days: list[date], recent: list[str], wish: str = "") -> dict[str, di
     return made
 
 
+def _music(kind: str, n: int, title: str, by: str = "") -> dict:
+    return {"kind": kind, "uri": f"spotify:{kind}:demo{n}", "album": "", "title": title, "by": by, "image": ""}
+
+
+SPEAKERS = [{"id": "kitchen", "name": "Köket", "type": "Speaker", "active": True, "volume": 40},
+            {"id": "living", "name": "Vardagsrummet", "type": "Speaker", "active": False, "volume": 25}]
+
+
+def spotify_search(query: str) -> dict[str, list[dict]]:
+    name = query[:1].upper() + query[1:]
+    return {"playlist": [_music("playlist", 1, name, "Demo"), _music("playlist", 2, f"{name} – the best of", "Demo")],
+            "track": [_music("track", 3, f"A song about {query}", "The Demos")],
+            "artist": [_music("artist", 4, "The Demos")], "album": [_music("album", 5, f"{name}, vol. 1", "The Demos")]}
+
+
 def spotify() -> dict:
     return {"playing": True, "progress": 74_000,
             "item": {"title": "Here Comes the Sun", "artist": "The Beatles", "image": None, "duration": 185_000, "url": None},

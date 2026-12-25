@@ -35,7 +35,8 @@ from .gkeep import MAX_SHARED_NOTES, ItemNotFound, KeepError, KeepLists
 from .google_auth import AuthError, GoogleAuth, NotConnected, is_revoked, parse_redirect_url
 from .layout import Layouts
 from .store import Store, StoreError, make_store, split_balance, split_waiting
-from .spotify import Spotify, SpotifyError
+from .spotify import VOLUME_STEP, Spotify, SpotifyError
+from .spotify import best as best_music
 from .words import mentions
 
 log = logging.getLogger(__name__)
@@ -55,7 +56,14 @@ SHOPPING_LIST = re.compile(r"ink[öo]p|handl|shopping|grocer", re.IGNORECASE)
 FAILED_SV = {"event": "Kunde inte lägga till händelsen i kalendern.", "list_items": "Kunde inte lägga till i listan.",
              "list_ticked": "Kunde inte bocka av i listan.", "expense": "Kunde inte spara utgiften i Split.",
              "list_sorted": "Kunde inte sortera listan.", "dinner_shop": "Kunde inte lägga varorna på listan."}
-ON_THE_PAGE = frozenset({"tick", "look_up", "timer", "screen", "sort", "shop", "remind"})  # voice commands a page says it can show or carry out
+SPOTIFY_SV = {"no_device": "Spotify hittar ingen högtalare som är vaken. Öppna Spotify på en av dem först.",
+              "no_such_speaker": "Spotify hittar inte den högtalaren. Den kanske sover.",
+              "pick_speaker": "Vilken högtalare? Välj en i Spotify-fönstret.",
+              "no_volume": "Volymen på den högtalaren går inte att ändra härifrån.",
+              "premium_required": "Spotify låter bara Premium-konton styras härifrån.",
+              "spotify_not_connected": "Spotify är inte kopplat.",
+              "spotify_busy": "Spotify vill att vi väntar en stund. Försök igen om en minut."}
+ON_THE_PAGE = frozenset({"tick", "look_up", "timer", "screen", "sort", "shop", "remind", "music"})  # voice commands a page says it can show or carry out
 MAX_FOUND = 4  # events shown for "när är tandläkaren"
 CHECKLISTS_CACHE = "voice_checklists"
 KEEP_HIDDEN = "keep_hidden"  # store key: ids of family notes an admin hid on /setup
@@ -827,6 +835,11 @@ def create_app(
             return {**action, "undo": []}
         if kind in ("timer", "screen"):  # carried out by the page itself, and so is undoing it
             return {**action, "undo": [] if action["action"] == "check" else [{"kind": "page"}]}
+        if kind == "music":
+            try:
+                return music_by_voice(action)
+            except SpotifyError as exc:
+                raise ApiError(502, exc.code, SPOTIFY_SV.get(exc.code, "Spotify svarade inte. Försök igen.")) from exc
         if kind == "undo":
             return {**undo_entry(voice_log.find()), "undo": []}
         if kind == "expense":
@@ -895,6 +908,14 @@ def create_app(
         return {"text": text, "done": shown, "failed": failed, "reply": reply, "log_id": log_id,
                 "undoable": bool(undo), "touched": sorted(touched)}
 
+    def has_music() -> bool:
+        if settings.demo or not spotify.configured:
+            return settings.demo
+        try:
+            return cache.get_or_set("spotify_connected", 300, lambda: spotify.connected)
+        except StoreError:
+            return False
+
     @app.post("/api/assistant")
     def run_assistant(request: Request, text: str = Body(..., embed=True),
                       timezone: str = Body("Europe/Stockholm", embed=True), can: list[str] = Body([], embed=True),
@@ -913,12 +934,12 @@ def create_app(
                 return finish_command(request, text, zone, [], [exc.message], "")
         started = time.monotonic()
         # List and calendar names usually come from the cache; when not, fetch them at once.
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            waiting = pool.submit(checklists), pool.submit(writable_calendars), pool.submit(planned_dinners)
-            *names, dishes = [future.result() for future in waiting]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            waiting = pool.submit(checklists), pool.submit(writable_calendars), pool.submit(planned_dinners), pool.submit(has_music)
+            *names, dishes, music = [future.result() for future in waiting]
         context_done = time.monotonic()
         offers = {name for name, on in (("weather", settings.demo or settings.weather_configured), ("day_plan", day_plan),
-                                        ("dinner", dinners)) if on} | (ON_THE_PAGE & set(can))
+                                        ("dinner", dinners)) if on} | (ON_THE_PAGE & set(can) - (set() if music else {"music"}))
         try:
             plan = assistant.plan(text, *names, zone, datetime.now(zone), offers, dishes, earlier)
         except AssistantError as exc:  # logged too, so a failed command shows up in the voice log
@@ -1000,6 +1021,73 @@ def create_app(
             return demo.spotify()
         return spotify_call(lambda: cache.get_or_set("spotify", 5, spotify.now_playing))
 
+    def play_music(what: dict, speaker: str = "") -> dict:
+        """Start something; returns the speaker it plays on."""
+        device = {"name": "Köket"} if settings.demo else spotify.start(what, speaker)
+        cache.discard(lambda key: key == "spotify")
+        return device
+
+    def find_music(query: str) -> dict[str, list[dict]]:
+        query = " ".join(query.split())[:100]
+        if not query:
+            raise ApiError(400, "empty", "Say what to look for.")
+        if settings.demo:
+            return demo.spotify_search(query)
+        return cache.get_or_set(("spotify_search", query.casefold()), 600, lambda: spotify.search(query))
+
+    @app.get("/api/spotify/search")
+    def spotify_search(q: str = ""):
+        found = spotify_call(lambda: find_music(q))
+        return {"found": found, "best": best_music(found, q)}
+
+    @app.get("/api/spotify/choices")
+    def spotify_choices():
+        """What the Spotify window opens with: the speakers, and what was started from here before."""
+        if settings.demo:
+            return {"devices": demo.SPEAKERS, "recent": demo.spotify_search("jazz")["playlist"]}
+        return spotify_call(lambda: {"devices": spotify.devices(), "recent": spotify.recent()})
+
+    @app.post("/api/spotify/start")
+    def spotify_play(what: dict = Body(..., embed=True), speaker: str = Body("", embed=True)):
+        return {"ok": True, "speaker": spotify_call(lambda: play_music(what, speaker[:200]))["name"]}
+
+    @app.post("/api/spotify/speaker")
+    def spotify_speaker(speaker: str = Body(..., embed=True)):
+        moved = {"name": speaker} if settings.demo else spotify_call(lambda: spotify.move(speaker[:200]))
+        cache.discard(lambda key: key == "spotify")
+        return {"ok": True, "speaker": moved["name"]}
+
+    @app.post("/api/spotify/volume")
+    def spotify_volume(percent: int = Body(..., embed=True)):
+        became = percent if settings.demo else spotify_call(lambda: spotify.volume(percent))
+        cache.discard(lambda key: key == "spotify")
+        return {"ok": True, "volume": became}
+
+    def music_by_voice(action: dict) -> dict:
+        """"Spela julmusik", "pausa musiken", "höj volymen"."""
+        doing, said = action["action"], {"type": "music", "action": action["action"], "undo": []}
+        if doing == "play" and action["search"]:
+            found = find_music(action["search"])
+            what = best_music(found, action["search"], action["kind"])
+            if what is None:
+                raise ApiError(404, "no_music", f"Jag hittar inget som heter {action['search']} på Spotify.")
+            return {**said, "title": what["title"], "by": what["by"], "kind": what["kind"], "speaker": play_music(what, action["speaker"])["name"]}
+        try:
+            if settings.demo:
+                return said
+            if doing == "what":
+                item = (spotify.now_playing()["item"] or {})
+                return {**said, "title": item.get("title", ""), "by": item.get("artist", "")}
+            if doing == "volume":
+                step = {"up": VOLUME_STEP, "down": -VOLUME_STEP}.get(action["volume"], 0)
+                return {**said, "volume": spotify.volume(None if step else int(action["volume"]), step)}
+            if action["speaker"]:
+                return {**said, "speaker": spotify.move(action["speaker"])["name"]}
+            spotify.control(doing)
+            return said
+        finally:
+            cache.discard(lambda key: key == "spotify")
+
     @app.post("/api/spotify/{action}")
     def spotify_control(action: str):
         if settings.demo:
@@ -1027,7 +1115,7 @@ def create_app(
             spotify.complete(code, spotify_redirect(request))
         except (SpotifyError, StoreError, requests.RequestException) as exc:
             return RedirectResponse("/setup?error=" + quote(str(exc) or "Could not reach Spotify.") + "#spotify", 303)
-        cache.discard(lambda key: key == "spotify")
+        cache.discard(lambda key: key in ("spotify", "spotify_connected"))
         response = RedirectResponse("/setup?ok=spotify#spotify", 303)
         response.delete_cookie(SPOTIFY_COOKIE)
         return response
@@ -1036,6 +1124,7 @@ def create_app(
     def spotify_disconnect():
         try:
             spotify.disconnect()
+            cache.discard(lambda key: key in ("spotify", "spotify_connected"))
         except StoreError as exc:
             return RedirectResponse("/setup?error=" + quote(str(exc)) + "#spotify", 303)
         return RedirectResponse("/setup#spotify", 303)

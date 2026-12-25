@@ -28,7 +28,8 @@ MAX_ITEMS = 20
 MAX_ANSWER = 4000
 MAX_EARLIER = 3  # questions back and forth
 CATEGORIES = ("food", "home", "kids", "travel", "other")
-OFFERS = frozenset({"weather", "day_plan", "dinner", "tick", "look_up", "timer", "screen", "sort", "shop", "remind"})
+OFFERS = frozenset({"weather", "day_plan", "dinner", "tick", "look_up", "timer", "screen", "sort", "shop", "remind", "music"})
+MUSIC_KINDS = ("playlist", "track", "artist", "album")
 REMIND_UNTIL = time(9)  # tomorrow; a reminder for later than that is more use in the calendar, on the phones
 WEEKDAYS_SV = ("måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag")
 
@@ -48,7 +49,7 @@ TICK_RULESSORT_RULES- Adding something to the calendar: add_event. Resolve relat
   an all-day event over both days. A date without a year means the next time that date comes. A
   day followed by two numbers ("fredag 22 till 01", "imorgon 17-18") is a start and an end time.
   Without a time, make it all-day. If no calendar is named, use the first one listed.
-SPLIT_RULESPLAN_RULESLOOK_UP_RULESTIMER_RULESSCREEN_RULES- Taking back the last command ("nej, det blev fel", "ta bort det jag nyss la till"): undo_last.
+SPLIT_RULESPLAN_RULESLOOK_UP_RULESTIMER_RULESSCREEN_RULESMUSIC_RULES- Taking back the last command ("nej, det blev fel", "ta bort det jag nyss la till"): undo_last.
 - Asking about the weather ("hur är vädret idag", "blir det regn på lördag", "behöver jag jacka"):
   show_weather, whatever day it is; the screen says so itself if the forecast doesn't reach.
 - Any other question or request for help (a recipe, how long to boil an egg, a word in English, a
@@ -189,6 +190,15 @@ def _tools(lists: list[dict], calendars: list[dict], people: dict[str, str], off
             "arrange_screen", "Hide a tile on the screen, fold it to one row, or show it in full again.",
             tile=_one_of(_screen_tiles(lists)), action=_one_of(["hide", "fold", "show"]),
             days=_or_null("integer", "For the calendar: how many days to show, 7 for the whole week; otherwise null")))
+    if "music" in offers:
+        tools.append(_tool(
+            "music", "Play music on the family's speakers through Spotify, or control what's playing.",
+            action=_one_of(["play", "pause", "next", "previous", "volume", "what"], "play also resumes, and moves to another speaker; what: tell which song it is"),
+            search=_or_null("string", "For play: what to look for on Spotify, spelling fixed, only the name: 'julmusik', 'ABBA', "
+                                      "'Last Christmas Wham'; null to go on with what was playing"),
+            kind=_or_null("string", "For play with a search: 'track' for one song, 'artist', 'album', or 'playlist' for a kind of music, a mood or an occasion"),
+            volume=_or_null("string", "For volume: 'up', 'down' or a percentage such as '40'"),
+            speaker=_or_null("string", "The room or speaker, if one was named: 'Köket'")))
     tools.append(_tool("undo_last", "Undo the latest voice command that changed something (e.g. 'nej, ta bort det')."))
     tools.append(_tool(
         "answer_question", "Answer a question: shown on the screen, with a short version read aloud.",
@@ -345,6 +355,15 @@ def _action(name: str, data: dict, lists: list[dict], calendars: list[dict], zon
         dish = " ".join(str(data.get("dish") or "").split())[:120]
         return {"type": "dinner_change" if data.get("action") == "change" else "dinner_show",
                 "date": day.isoformat(), "dish": dish}
+    if name == "music":
+        doing, volume = data["action"], str(data.get("volume") or "").strip(" %").lower()
+        if doing not in ("play", "pause", "next", "previous", "volume", "what"):
+            raise ValueError("unknown action")
+        if doing == "volume" and volume not in ("up", "down"):
+            volume = str(min(max(round(float(volume)), 0), 100))
+        return {"type": "music", "action": doing, "search": " ".join(str(data.get("search") or "").split())[:100] if doing == "play" else "",
+                "kind": data["kind"] if data.get("kind") in MUSIC_KINDS else None, "volume": volume if doing == "volume" else None,
+                "speaker": " ".join(str(data.get("speaker") or "").split())[:60]}
     if name == "undo_last":
         return {"type": "undo"}
     if name == "show_weather":
@@ -386,6 +405,9 @@ REMINDERS = """Being reminded or
 SCREEN_RULES = """- What the screen itself shows ("göm middagen", "minimera att göra", "ta fram resorna igen", "visa hela
   veckan i kalendern", "visa fem dagar"): arrange_screen.
 """
+MUSIC_RULES = """- Music ("jag vill lyssna på julmusik", "sätt på ABBA", "spela Tomten jag vill ha en riktig jul", "pausa musiken",
+  "nästa låt", "höj volymen", "spela i vardagsrummet", "vilken låt är det här"): music. "Stoppa timern" is timer.
+"""
 SHOP_RULES = """- Buying what a planned dinner needs ("handla till middagen", "lägg ingredienserna till fredagens middag
   på listan", "handla till alla middagar"): add_dinner_ingredients, which knows what goes in the dish.
   Things that are named ("köp grädde till middagen") are add_list_items.
@@ -417,7 +439,7 @@ def system_prompt(name: str, aliases: Sequence[str], people: dict[str, str], off
         split = SPLIT_RULES.replace("PAYER", next(iter(people.values()))).replace("PEOPLE", names)
     extra = {"TICK_RULES": ("tick", TICK_RULES), "LOOK_UP_RULES": ("look_up", LOOK_UP_RULES),
              "TIMER_RULES": ("timer", TIMER_RULES.replace("REMINDER", REMINDERS if "remind" in offers else NO_REMINDERS)),
-             "SCREEN_RULES": ("screen", SCREEN_RULES), "SORT_RULES": ("sort", SORT_RULES)}
+             "SCREEN_RULES": ("screen", SCREEN_RULES), "SORT_RULES": ("sort", SORT_RULES), "MUSIC_RULES": ("music", MUSIC_RULES)}
     system = SYSTEM
     for placeholder, (offer, rules) in extra.items():
         system = system.replace(placeholder, rules if offer in offers else "")

@@ -30,6 +30,7 @@ def test_cases_only_expect_what_an_action_can_have():
         "dinner_show": {"date"}, "dinner_change": {"date", "dish", "dish_keywords"}, "weather": {"date"},
         "list_sorted": {"list_id"}, "dinner_shop": {"date"},
         "timer": {"action", "seconds", "label", "label_keywords", "at"}, "screen": {"tile", "action", "days"}, "undo": set(),
+        "music": {"action", "search", "search_keywords", "kind", "volume", "speaker", "speaker_keywords"},
         "answer": {"max_chars", "max_bullets", "max_steps", "must_contain_any", "spoken_contains", "spoken_max_sentences"},
     }
     context, cases = load(CASES)

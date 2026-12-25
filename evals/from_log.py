@@ -32,7 +32,8 @@ def expectation(action: dict) -> dict:
         return {"type": kind, "list_id": action["list"]}
     # Commands logged before December 2026 have fewer details.
     details = {"weather": ("date",), "day": ("date", "days"), "day_plan": ("date",), "dinner_show": ("date",),
-               "dinner_change": ("date",), "timer": ("action", "seconds"), "screen": ("tile", "action", "days")}
+               "dinner_change": ("date",), "timer": ("action", "seconds"), "screen": ("tile", "action", "days"),
+               "music": ("action", "kind")}
     if kind == "timer" and action.get("at"):
         return {"type": kind, "action": action["action"], "at": action["at"]}
     expected = {"type": kind, **{key: action[key] for key in details.get(kind, ()) if key in action}}
